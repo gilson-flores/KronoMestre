@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useRef, useEffect } from 'react';
 import { Activity, StudentUser, TeacherUser } from '@/lib/types';
 import { setScopedLocalStorageItem } from '@/lib/cacheUtils';
 import { normalizeStudentName, isActivityAdapted } from '@/lib/studentUtils';
@@ -26,40 +26,108 @@ export function useActivitiesManager({
   const [activities, setActivities] = useState<Activity[]>(initialActivities);
   const [selectedActivityForGrading, setSelectedActivityForGrading] = useState<Activity | null>(null);
 
-  const handleSaveEditedActivity = useCallback(
-    async (updatedActivity: Activity, options?: { silent?: boolean; skipScroll?: boolean; customMessage?: string }) => {
-      setActivities((prev) => {
-        const next = prev.map((a) => (a.id === updatedActivity.id ? updatedActivity : a));
-        if (typeof window !== 'undefined')
-          setScopedLocalStorageItem('local_activities_data', JSON.stringify(next), teacher.id);
-        return next;
-      });
-      if (selectedActivityForGrading?.id === updatedActivity.id) {
-        setSelectedActivityForGrading(updatedActivity);
+  const activitiesRef = useRef<Activity[]>(activities);
+  activitiesRef.current = activities;
+
+  const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inFlightIdsRef = useRef<Set<string>>(new Set());
+  const dirtyIdsRef = useRef<Set<string>>(new Set());
+
+  const scheduleLocalPersist = useCallback(
+    (nextList: Activity[]) => {
+      if (typeof window === 'undefined') return;
+      if (persistTimerRef.current) clearTimeout(persistTimerRef.current);
+      persistTimerRef.current = setTimeout(() => {
+        setScopedLocalStorageItem('local_activities_data', JSON.stringify(nextList), teacher.id);
+      }, 250);
+    },
+    [teacher.id]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (persistTimerRef.current) clearTimeout(persistTimerRef.current);
+    };
+  }, []);
+
+  const enqueueActivityPut = useCallback(
+    async (
+      activityId: string,
+      options?: { silent?: boolean; skipScroll?: boolean; customMessage?: string }
+    ) => {
+      dirtyIdsRef.current.add(activityId);
+      if (inFlightIdsRef.current.has(activityId)) {
+        return;
       }
 
+      inFlightIdsRef.current.add(activityId);
+      let lastSuccess = false;
       try {
-        const res = await fetch('/api/activities', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(updatedActivity),
-        });
-        if (!res.ok) throw new Error('Falha ao persistir alteração da atividade.');
-        if (!options?.silent) {
-          showGlobalStatus(
-            'success',
-            options?.customMessage || `Atividade "${updatedActivity.title}" atualizada com sucesso!`,
-            { skipScroll: options?.skipScroll ?? true }
-          );
+        while (dirtyIdsRef.current.has(activityId)) {
+          dirtyIdsRef.current.delete(activityId);
+          const latestSnapshot = activitiesRef.current.find((a) => a.id === activityId);
+          if (!latestSnapshot) break;
+
+          const res = await fetch('/api/activities', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(latestSnapshot),
+          });
+          if (!res.ok) throw new Error('Falha ao persistir alteração da atividade.');
+          lastSuccess = true;
+        }
+        if (lastSuccess && !options?.silent && options?.customMessage) {
+          showGlobalStatus('success', options.customMessage, {
+            skipScroll: options?.skipScroll ?? true,
+          });
         }
       } catch (err) {
-        console.warn('Erro ao persistir alteração da atividade:', err);
+        console.warn('Erro ao persistir atividade na nuvem:', err);
         showGlobalStatus('error', 'Alteração exibida na tela, mas houve falha ao salvar na nuvem.', {
           skipScroll: true,
         });
+      } finally {
+        inFlightIdsRef.current.delete(activityId);
       }
     },
-    [teacher.id, selectedActivityForGrading?.id, showGlobalStatus]
+    [showGlobalStatus]
+  );
+
+  const handleSaveEditedActivity = useCallback(
+    async (
+      updatedActivity: Activity,
+      options?: { silent?: boolean; skipScroll?: boolean; customMessage?: string; rcoOnly?: boolean }
+    ) => {
+      let mergedActivity: Activity = updatedActivity;
+      const baseList = activitiesRef.current;
+      const next = baseList.map((a) => {
+        if (a.id !== updatedActivity.id) return a;
+        mergedActivity = options?.rcoOnly
+          ? {
+              ...a,
+              rcoPostedStudentIds: updatedActivity.rcoPostedStudentIds,
+              isRcoPosted: updatedActivity.isRcoPosted,
+            }
+          : updatedActivity;
+        return mergedActivity;
+      });
+
+      activitiesRef.current = next;
+      setActivities(next);
+      scheduleLocalPersist(next);
+
+      if (selectedActivityForGrading?.id === updatedActivity.id) {
+        setSelectedActivityForGrading(mergedActivity);
+      }
+
+      await enqueueActivityPut(updatedActivity.id, {
+        silent: options?.silent,
+        skipScroll: options?.skipScroll ?? true,
+        customMessage:
+          options?.customMessage || `Atividade "${mergedActivity.title}" atualizada com sucesso!`,
+      });
+    },
+    [selectedActivityForGrading?.id, scheduleLocalPersist, enqueueActivityPut]
   );
 
   const handleCreateActivity = useCallback(
@@ -92,30 +160,19 @@ export function useActivitiesManager({
 
   const handleSaveActivity = useCallback(
     async (updatedAct: Activity) => {
-      setActivities((prev) => {
-        const next = prev.map((a) => (a.id === updatedAct.id ? updatedAct : a));
-        if (typeof window !== 'undefined')
-          setScopedLocalStorageItem('local_activities_data', JSON.stringify(next), teacher.id);
-        return next;
-      });
+      const next = activitiesRef.current.map((a) => (a.id === updatedAct.id ? updatedAct : a));
+      activitiesRef.current = next;
+      setActivities(next);
+      scheduleLocalPersist(next);
       if (selectedActivityForGrading?.id === updatedAct.id) {
         setSelectedActivityForGrading(updatedAct);
       }
-
-      try {
-        const res = await fetch('/api/activities', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(updatedAct),
-        });
-        if (!res.ok) throw new Error('Falha na atualização.');
-        showGlobalStatus('success', `Atividade "${updatedAct.title}" atualizada com sucesso!`);
-      } catch (err) {
-        console.warn('Erro ao atualizar atividade:', err);
-        showGlobalStatus('error', 'Dados alterados na tela, mas não salvos na nuvem.');
-      }
+      await enqueueActivityPut(updatedAct.id, {
+        skipScroll: true,
+        customMessage: `Atividade "${updatedAct.title}" atualizada com sucesso!`,
+      });
     },
-    [teacher.id, selectedActivityForGrading?.id, showGlobalStatus]
+    [selectedActivityForGrading?.id, scheduleLocalPersist, enqueueActivityPut]
   );
 
   const handleDeleteActivity = useCallback(
@@ -179,10 +236,10 @@ export function useActivitiesManager({
       registeredInStateSystem?: boolean
     ) => {
       try {
-        const targetActivity = activities.find((a) => a.id === activityId);
+        const targetActivity = activitiesRef.current.find((a) => a.id === activityId);
         if (!targetActivity) return;
 
-        const currentSub = targetActivity.submissions.find((s) => s.studentId === studentId);
+        const currentSub = (targetActivity.submissions || []).find((s) => s.studentId === studentId);
         const currentReturnCount = currentSub?.returnCount || 0;
 
         if (status === 'returned' && currentReturnCount >= 3) {
@@ -273,6 +330,28 @@ export function useActivitiesManager({
           });
         }
 
+        if (!updatedSubmissions.some((s) => s.studentId === studentId)) {
+          const directStudent = students.find((s) => s.id === studentId);
+          updatedSubmissions.push({
+            studentId,
+            studentName: directStudent?.fullName || (directStudent as any)?.name || 'Aluno',
+            matricula: directStudent?.matricula || '',
+            tag: directStudent?.tag,
+            avatarUrl: directStudent?.avatarUrl || '',
+            submittedAt: new Date().toLocaleDateString('pt-BR'),
+            objectiveScore: isGameNoEssay ? essayScore : 0,
+            maxObjectiveScore: isGameNoEssay ? (targetActivity.maxGrade || 10) : 0,
+            maxEssayScore: isGameNoEssay ? 0 : (targetActivity.maxGrade || 10),
+            status,
+            essayAnswer: '',
+            selectedObjectiveAnswers: {},
+            teacherFeedback: feedback,
+            essayScore: isGameNoEssay ? 0 : essayScore,
+            extraPoints: extraPoints || 0,
+            registeredInStateSystem: registeredInStateSystem || false,
+          });
+        }
+
         updatedSubmissions = updatedSubmissions.map((sub) => {
           if (idsToUpdate.includes(sub.studentId)) {
             const matchedSt = students.find(
@@ -312,40 +391,30 @@ export function useActivitiesManager({
         const pendingCorrection = updatedSubmissions.filter((s) => s.status === 'pending').length;
         const updatedActivity: Activity = {
           ...targetActivity,
+          totalSubmissions: updatedSubmissions.length,
           pendingCorrection,
           submissions: updatedSubmissions,
         };
 
-        setActivities((prev) => {
-          const next = prev.map((act) => (act.id === activityId ? updatedActivity : act));
-          if (typeof window !== 'undefined')
-            setScopedLocalStorageItem('local_activities_data', JSON.stringify(next), teacher.id);
-          return next;
-        });
+        const nextList = activitiesRef.current.map((act) =>
+          act.id === activityId ? updatedActivity : act
+        );
+        activitiesRef.current = nextList;
+        setActivities(nextList);
+        scheduleLocalPersist(nextList);
 
         if (selectedActivityForGrading?.id === activityId) {
           setSelectedActivityForGrading(updatedActivity);
         }
 
-        try {
-          const res = await fetch('/api/activities', {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(updatedActivity),
-          });
-          if (!res.ok) throw new Error('Falha ao atualizar a atividade na nuvem.');
-          const replicatedPeers = Math.max(0, idsToUpdate.length - 1);
-          showGlobalStatus(
-            'success',
+        const replicatedPeers = Math.max(0, idsToUpdate.length - 1);
+        await enqueueActivityPut(activityId, {
+          skipScroll: true,
+          customMessage:
             replicatedPeers > 0
               ? 'Nota do Líder salva e replicada automaticamente para +' + replicatedPeers + ' integrante(s) do grupo!'
               : 'Nota e feedback sincronizados diretamente no Firebase com sucesso!',
-            { skipScroll: true }
-          );
-        } catch (err) {
-          console.warn('Erro ao atualizar nota no Firebase:', err);
-          showGlobalStatus('error', 'A nota foi registrada na tela, mas falhou ao salvar na nuvem.');
-        }
+        });
       } catch (err: any) {
         console.error('Erro local ao calcular submissão:', err);
         showGlobalStatus(
@@ -354,7 +423,7 @@ export function useActivitiesManager({
         );
       }
     },
-    [activities, students, teacher.id, selectedActivityForGrading?.id, showGlobalStatus]
+    [students, selectedActivityForGrading?.id, showGlobalStatus, scheduleLocalPersist, enqueueActivityPut]
   );
 
   const handleStudentSubmitAnswer = useCallback(

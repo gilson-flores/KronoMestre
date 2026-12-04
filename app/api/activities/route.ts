@@ -114,20 +114,19 @@ export async function PUT(req: NextRequest) {
     }
 
     const activityRef = db.collection('tenants').doc(ownerTeacherId).collection('activities').doc(body.id);
-    const currentDoc = await activityRef.get();
-    const currentData = currentDoc.exists ? currentDoc.data() : {};
-    const cleanData = cleanForFirestore({ ...currentData, ...body });
+    const incomingClean = cleanForFirestore(body);
 
-    // TRANSAÇÃO ATÔMICA: Garante ZERO PERDA DE DADOS por Race Condition de alunos entregando simultaneamente
+    // TRANSAÇÃO ATÔMICA: Leitura e merge 100% dentro da transação (elimina race condition de cliques rápidos ou envios simultâneos)
     let savedActivity: any = null;
     await db.runTransaction(async (transaction) => {
       const doc = await transaction.get(activityRef);
+      const txCurrentData = doc.exists ? (doc.data() || {}) : {};
+      const cleanData = { ...txCurrentData, ...incomingClean };
       let mergedSubmissions = cleanData.submissions || [];
-      
+
       if (doc.exists) {
-        const currentData = doc.data() || {};
-        const currentSubmissions: any[] = currentData.submissions || [];
-        const incomingSubmissions: any[] = cleanData.submissions || [];
+        const currentSubmissions: any[] = txCurrentData.submissions || [];
+        const incomingSubmissions: any[] = incomingClean.submissions || [];
         
         mergedSubmissions = [...currentSubmissions];
         

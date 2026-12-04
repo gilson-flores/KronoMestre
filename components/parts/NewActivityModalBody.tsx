@@ -129,6 +129,8 @@ export const NewActivityModalBody: React.FC<any> = (props) => {
                   setType(selectedType);
                   if (selectedType === 'Trabalho em grupo') {
                     setAllowGroupWork(true);
+                  } else if (selectedType === 'Participação e Comportamento') {
+                    setAllowGroupWork(false);
                   } else if (selectedType === 'Recuperação Paralela') {
                     setAllowGroupWork(false);
                     // Pre-select first parent activity if available and none selected yet
@@ -159,6 +161,7 @@ export const NewActivityModalBody: React.FC<any> = (props) => {
                 <option value="Trabalho em grupo" className="bg-background">Trabalho em grupo</option>
                 <option value="Projeto de pesquisa" className="bg-background">Projeto de pesquisa</option>
                 <option value="Recuperação Paralela" className="bg-background">Recuperação Paralela</option>
+                <option value="Participação e Comportamento" className="bg-background">⭐ Participação e Comportamento (Nota + Feedback IA)</option>
               </select>
             </div>
           </div>
@@ -574,7 +577,19 @@ export const NewActivityModalBody: React.FC<any> = (props) => {
             />
           )}
 
+          {type === 'Participação e Comportamento' && (
+            <div className="bg-emerald-500/10 p-4 rounded-2xl border border-emerald-500/30 space-y-1.5">
+              <h4 className="text-xs font-black text-emerald-300 uppercase tracking-wider flex items-center gap-2">
+                <span>⭐ Avaliação de Participação e Comportamento</span>
+              </h4>
+              <p className="text-[11px] text-muted leading-relaxed">
+                Esta atividade <strong>não possui questões</strong> e não entra como pendência para os alunos. Após criar, abra-a na aba <strong>Correções</strong> para lançar a nota de cada aluno, gerar feedbacks automáticos com a IA conforme a nota e marcar o lançamento no <strong>RCO</strong>.
+              </p>
+            </div>
+          )}
+
           {/* Travas de Segurança Anti-Cola */}
+          {type !== 'Participação e Comportamento' && (
           <div className="bg-surface p-4 rounded-2xl border border-amber-500/30 space-y-3">
             <h4 className="text-xs font-bold text-amber-600 uppercase tracking-wider flex items-center gap-2">
               <span>🛡️ Travas de Segurança Anti-Cola</span>
@@ -630,6 +645,8 @@ export const NewActivityModalBody: React.FC<any> = (props) => {
             </div>
           </div>
 
+          )}
+
           {/* Material de Apoio / Texto Base */}
           <div className="space-y-2">
             <label className="block text-xs font-semibold text-muted mb-1">
@@ -681,6 +698,7 @@ export const NewActivityModalBody: React.FC<any> = (props) => {
 
 
           {/* Seção de Questões */}
+          {type !== 'Participação e Comportamento' && (
           <div className="space-y-4 pt-2 border-t border-border">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
@@ -849,6 +867,8 @@ export const NewActivityModalBody: React.FC<any> = (props) => {
               })}
             </div>
           </div>
+
+          )}
 
           {/* Submit Button */}
           <button

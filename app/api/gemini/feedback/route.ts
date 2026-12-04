@@ -23,13 +23,14 @@ export async function POST(req: NextRequest) {
       objectiveSummary = { total: 0, correct: 0, score: 0 },
       customInstructions = "",
       feedbackType = "creative",
+      behaviorTags = [],
     } = body;
 
     const isReturned = statusAction === "returned";
     const isSerious = feedbackType === "serious";
 
-    // Determine exact evaluation format: 'objective_only' | 'essay_only' | 'mixed'
-    let evaluationFormat: 'objective_only' | 'essay_only' | 'mixed' = explicitFormat || 'mixed';
+    // Determine exact evaluation format: 'objective_only' | 'essay_only' | 'mixed' | 'participation_behavior'
+    let evaluationFormat: 'objective_only' | 'essay_only' | 'mixed' | 'participation_behavior' = explicitFormat || 'mixed';
     if (!explicitFormat) {
       if (explicitHasObjective !== undefined && explicitHasEssay !== undefined) {
         if (explicitHasObjective && !explicitHasEssay) evaluationFormat = 'objective_only';
@@ -78,6 +79,59 @@ export async function POST(req: NextRequest) {
           ? `Professor: Atenção nas questões objetivas e aprofunde sua resposta dissertativa em "${activityTitle}" para reenviar a atividade com força total, ${studentName}! 📚📝`
           : `Professor: Atividade cumprida com maestria em "${activityTitle}", ${studentName}! Excelente domínio no gabarito e sabedoria na dissertação. Continue com esse foco! 🏆`;
       }
+    }
+
+    if (evaluationFormat === 'participation_behavior') {
+      const numericGrade = Number(grade ?? 0);
+      const numericMax = Number(maxGrade || 10);
+      const pct = numericMax > 0 ? Math.round((numericGrade / numericMax) * 100) : 0;
+      const tagsList: string[] = Array.isArray(behaviorTags)
+        ? behaviorTags.map((t: any) => String(t || '').trim()).filter(Boolean)
+        : [];
+
+      let bandRule = '';
+      if (pct >= 90) {
+        defaultFallback = `Parabéns, ${studentName}! Sua participação ativa, respeito e postura exemplar em sala fizeram a diferença nas aulas (${numericGrade.toFixed(1)}/${numericMax.toFixed(1)}). Continue sendo referência!`;
+        bandRule = 'FAIXA EXCELENTE (90% a 100%): reconheça com entusiasmo a participação ativa, postura respeitosa, atenção e contribuição exemplar nas aulas.';
+      } else if (pct >= 70) {
+        defaultFallback = `Muito bem, ${studentName}! Você manteve boa participação e postura positiva durante as aulas (${numericGrade.toFixed(1)}/${numericMax.toFixed(1)}). Siga firme e participe ainda mais nos debates!`;
+        bandRule = 'FAIXA BOA (70% a 89%): elogie o bom engajamento e comportamento em sala, incentivando pequenos avanços para alcançar excelência.';
+      } else if (pct >= 50) {
+        defaultFallback = `${studentName}, você tem muito potencial! Sua nota de participação (${numericGrade.toFixed(1)}/${numericMax.toFixed(1)}) mostra que vale redobrar o foco, reduzir distrações e interagir mais em aula.`;
+        bandRule = 'FAIXA REGULAR / ATENÇÃO (50% a 69%): seja acolhedor e construtivo, sinalizando que há espaço claro para melhorar o foco, a postura e a participação constante nas aulas.';
+      } else {
+        defaultFallback = `${studentName}, precisamos retomar seu compromisso em sala (${numericGrade.toFixed(1)}/${numericMax.toFixed(1)}). Mais atenção, postura colaborativa e participação nas aulas vão elevar muito seu desempenho!`;
+        bandRule = 'FAIXA BAIXA (< 50%): mantenha tom respeitoso, firme e propositivo, apontando a necessidade de retomar atenção, respeito aos combinados e envolvimento nas aulas.';
+      }
+
+      const ai = getGeminiClient();
+      if (!ai) {
+        return NextResponse.json({ feedback: defaultFallback.slice(0, 400) });
+      }
+
+      const participationPrompt = `Você é um(a) Professor(a) do Ensino Médio acolhedor(a), justo(a) e direto(a).
+Gere um feedback pedagógico personalizado sobre PARTICIPAÇÃO E COMPORTAMENTO em sala de aula, calibrado EXATAMENTE pela nota atribuída pelo professor.
+
+DADOS DA AVALIAÇÃO DE PARTICIPAÇÃO:
+- Estudante: ${studentName}
+- Referência / Período: ${activityTitle}
+- Nota atribuída pelo professor: ${numericGrade.toFixed(1)} de ${numericMax.toFixed(1)} (${pct}%)
+${tagsList.length > 0 ? `- Observações marcadas pelo professor: ${tagsList.join(', ')}` : ''}
+${customInstructions ? `- Critérios / contexto da atividade: ${customInstructions}` : ''}
+
+DIRETRIZES OBRIGATÓRIAS:
+1. ${bandRule}
+2. REGRA ABSOLUTA: NÃO mencione provas, questões objetivas, gabarito, redação ou respostas escritas. Esta atividade avalia exclusivamente participação, assiduidade, postura e comportamento em sala.
+3. Trate o estudante pelo nome, com linguagem humana, respeitosa e motivadora adequada ao Ensino Médio.
+4. Tamanho máximo obrigatório: 360 caracteres no total (incluindo espaços).
+5. Responda estritamente em Português do Brasil.`;
+
+      const { response } = await generateContentWithFallback(ai, {
+        contents: participationPrompt,
+        routeTag: 'feedback-participation',
+      });
+      const generatedFeedback = (response?.text || defaultFallback).trim().slice(0, 400);
+      return NextResponse.json({ feedback: generatedFeedback });
     }
 
     const ai = getGeminiClient();

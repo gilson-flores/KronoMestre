@@ -6,37 +6,9 @@ import { StudentHeaderNav } from "@/components/views/student-portal/StudentHeade
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Activity, StudentUser, TeacherUser } from '@/lib/types';
 import {
-  Home,
-  Gamepad2,
-  BarChart3,
-  User,
-  ExternalLink,
-  BookOpen,
-  Clock,
-  CheckCircle2,
-  Send,
-  MessageSquare,
-  LogOut,
-  Sun,
-  Moon,
-  ChevronRight,
-  ChevronLeft,
-  Users,
-  UserPlus,
-  X,
-  FileText,
-  Video,
-  KeyRound,
-  Link2,
-  Play,
-  RefreshCw,
-  CheckCheck,
-  Sparkles,
-  Camera,
-  Check,
-} from 'lucide-react';
+  Home, Gamepad2, BarChart3, User, ExternalLink, BookOpen, Clock, CheckCircle2, Send, MessageSquare, LogOut, Sun, Moon, ChevronRight, ChevronLeft, Users, UserPlus, X, FileText, Video, KeyRound, Link2, Play, RefreshCw, CheckCheck, Sparkles, Camera, Check, } from 'lucide-react';
 import { standardizeTurmaCode, doesItemMatchStudentTurma, getEligibleClassmatesForGroup, canStudentSubmitGroupActivity } from '@/lib/groupActivityUtils';
-import { isActivityKronoGame, isActivityAdapted } from '@/lib/studentUtils';
+import { isActivityKronoGame, isActivityAdapted, isActivityRecovery, isActivityParticipation, getActivityGradeDistribution } from '@/lib/studentUtils';
 import { DebatePaperlessView } from '@/components/views/DebatePaperlessView';
 import { KronoGamePlayer } from '@/components/views/KronoGamePlayer';
 
@@ -280,6 +252,10 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({
         return;
       }
 
+      if (isActivityParticipation(act) && !subMap.has(act.id)) {
+        return;
+      }
+
       list.push({
         ...act,
         turma: studentTurmaStd,
@@ -290,7 +266,10 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({
   }, [activities, activeStudent, studentTurmaStd]);
 
   const pendingActivities = useMemo(
-    () => studentActivities.filter((a) => !mySubmissionsMap.has(a.id)),
+    () =>
+      studentActivities.filter(
+        (a) => !mySubmissionsMap.has(a.id) && !isActivityRecovery(a) && !isActivityParticipation(a)
+      ),
     [studentActivities, mySubmissionsMap]
   );
 
@@ -599,27 +578,30 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({
         ...rawQuestions.filter((q: any) => q.type === 'essay'),
       ];
 
-      let objectiveScore = 0;
-      let maxObjectiveScore = 0;
-
-      objQuestions.forEach((q: any) => {
-        const pts = Number(q.points || 1);
-        maxObjectiveScore += pts;
-        const chosenIdx = selectedObjective[q.id];
-        const correctIdx = q.correctOptionIndex ?? q.correctAnswer ?? 0;
-        if (chosenIdx !== undefined && chosenIdx === correctIdx) {
-          objectiveScore += pts;
-        }
+      const gradeDist = getActivityGradeDistribution({
+        maxGrade: Number(executingActivity.maxGrade || 10),
+        type: executingActivity.type,
+        questions: [
+          ...objQuestions.map(() => ({ type: 'multiple_choice' as const })),
+          ...essayQuestions.map(() => ({ type: 'essay' as const })),
+        ],
       });
 
-      let maxEssayScore = 0;
-      if (essayQuestions.length > 0) {
-        essayQuestions.forEach((eq: any) => {
-          maxEssayScore += Number(eq.points || 2);
+      let objectiveScore = 0;
+      let maxObjectiveScore = gradeDist.maxObjectiveGrade;
+
+      if (objQuestions.length > 0) {
+        const ptsPerObj = maxObjectiveScore / objQuestions.length;
+        objQuestions.forEach((q: any) => {
+          const chosenIdx = selectedObjective[q.id];
+          const correctIdx = Number(q.correctOptionIndex ?? q.correctAnswer ?? 0);
+          if (chosenIdx !== undefined && Number(chosenIdx) === correctIdx) {
+            objectiveScore += ptsPerObj;
+          }
         });
-      } else if (objQuestions.length === 0) {
-        maxEssayScore = Number(executingActivity.maxGrade || 10);
       }
+
+      const maxEssayScore = gradeDist.maxEssayGrade;
 
       let compiledEssay = generalEssayText.trim();
       if (essayQuestions.length > 0) {

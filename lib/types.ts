@@ -127,7 +127,7 @@ export type ActivityQuestion =
   | ({ type: 'multiple_choice' } & MultipleChoiceQuestion)
   | ({ type: 'essay' } & EssayQuestion);
 
-export type ActivityType = 'Simulado' | 'Redação' | 'Dinâmica' | 'Avaliação' | 'Trabalho em grupo' | 'Projeto de pesquisa' | 'Recuperação Paralela' | 'Jogo Avaliativo';
+export type ActivityType = 'Simulado' | 'Redação' | 'Dinâmica' | 'Avaliação' | 'Trabalho em grupo' | 'Projeto de pesquisa' | 'Recuperação Paralela' | 'Jogo Avaliativo' | 'Participação e Comportamento';
 
 export type ActivityDomain = 'formal' | 'interactive_game' | 'adapted_aee';
 export type AeeMechanic = 'visual_cards' | 'binary_trail' | 'social_story' | 'block_builder';

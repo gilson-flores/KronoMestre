@@ -108,6 +108,7 @@ export const EditActivityModalBody: React.FC<any> = (props) => {
                 <option value="Trabalho em grupo" className="bg-background">Trabalho em grupo</option>
                 <option value="Projeto de pesquisa" className="bg-background">Projeto de pesquisa</option>
                 <option value="Recuperação Paralela" className="bg-background">Recuperação Paralela</option>
+                <option value="Participação e Comportamento" className="bg-background">⭐ Participação e Comportamento</option>
               </select>
             </div>
 

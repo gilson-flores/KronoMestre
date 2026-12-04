@@ -3,7 +3,7 @@ import { LibraryView } from '@/components/views/LibraryView';
 
 import React from 'react';
 import { CheckCircle2, Gamepad2, FileText, Link2, ExternalLink, Users, Play, ChevronRight, LogOut, Camera, Check, KeyRound, X, Send } from 'lucide-react';
-import { isActivityKronoGame } from '@/lib/studentUtils';
+import { isActivityKronoGame, isActivityRecovery } from '@/lib/studentUtils';
 import { AVATAR_GALLERY_PRESETS, AVATAR_CATEGORIES, extractLinksFromText } from './studentPortalUtils';
 
 export const StudentMainAndDrawer: React.FC<any> = (props) => {
@@ -137,6 +137,10 @@ export const StudentMainAndDrawer: React.FC<any> = (props) => {
                             {hasGrade && totalGrade !== null
                               ? `Nota: ${totalGrade.toFixed(1)}`
                               : '✓ Já Feita'}
+                          </span>
+                        ) : isActivityRecovery(act) ? (
+                          <span className="px-2.5 py-1 rounded-md bg-indigo-500/15 border border-indigo-400/35 text-indigo-300 font-mono text-[11px] font-bold shrink-0">
+                            Opcional • RP
                           </span>
                         ) : (
                           <span className="px-2.5 py-1 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-300 font-mono text-[11px] font-bold shrink-0">

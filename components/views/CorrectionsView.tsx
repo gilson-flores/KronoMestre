@@ -1,27 +1,16 @@
 'use client';
 import { TurmaFilterDropdown, extractAllTurmasFromData, isTurmaMatchedByFilter } from '@/components/TurmaFilterDropdown';
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
-  CheckCircle2,
-  AlertTriangle,
-  RefreshCw,
-  Search,
-  Filter,
-  Users,
-  ChevronDown,
-  ChevronUp,
-  FileCheck,
-  FileText,
-  Clock,
-  Crown
+  CheckCircle2, AlertTriangle, RefreshCw, Search, Filter, Users, ChevronDown, ChevronUp, FileCheck, FileText, Clock, Crown, Sparkles, Star
 } from 'lucide-react';
 import { Activity, StudentUser } from '@/lib/types';
-import { getOriginalTurmas, getTurmaLabel, getYearFromTurma, isActivityAdapted, getActivityStudentAndSubmissionCounts, recalculateActivityObjectiveSubmissions, computeClassEssaySimilarity } from "@/lib/studentUtils";
+import { getOriginalTurmas, getTurmaLabel, getYearFromTurma, isActivityAdapted, getActivityStudentAndSubmissionCounts, recalculateActivityObjectiveSubmissions, computeClassEssaySimilarity, getActivityGradeDistribution, isActivityParticipation, canStudentAccessActivity } from '@/lib/studentUtils';
 import { resolveGroupReplicationTargets } from '@/lib/groupActivityUtils';
 
 interface CorrectionsViewProps {
-  onSaveActivity?: (updatedActivity: Activity) => void;
+  onSaveActivity?: (updatedActivity: Activity, options?: { silent?: boolean; skipScroll?: boolean; customMessage?: string; rcoOnly?: boolean }) => void;
   activities: Activity[];
   students: StudentUser[];
   isLoading: boolean;
@@ -76,6 +65,51 @@ export const CorrectionsView: React.FC<CorrectionsViewProps> = ({
   
   // Novo Estado de Filtro de Correção
   const [correctionFilter, setCorrectionFilter] = useState<'pendentes' | 'corrigidas' | 'inativas' | 'todas'>('todas');
+  const [rcoFilterByAct, setRcoFilterByAct] = useState<Record<string, 'todos' | 'sem_rco' | 'com_rco'>>({});
+  const [behaviorTagsMap, setBehaviorTagsMap] = useState<Record<string, string[]>>({});
+  const [batchAiActId, setBatchAiActId] = useState<string | null>(null);
+  const rcoShadowRef = useRef<Record<string, { list: string[]; ts: number }>>({});
+
+  const PARTICIPATION_QUICK_TAGS = [
+    'Participativo',
+    'Respeitoso',
+    'Focado em aula',
+    'Colaborou com a turma',
+    'Conversas paralelas',
+    'Uso de celular',
+    'Faltas / atrasos',
+    'Evoluiu bem',
+  ];
+
+  const getParticipationRowsForActivity = (act: Activity) => {
+    const existingSubs = Array.isArray(act.submissions) ? act.submissions : [];
+    const eligibleStudents = students.filter(
+      (st) => !st.isArchived && canStudentAccessActivity(act, st)
+    );
+    const byId = new Map<string, any>();
+    existingSubs.forEach((s) => byId.set(s.studentId, s));
+    eligibleStudents.forEach((st) => {
+      if (!byId.has(st.id)) {
+        byId.set(st.id, {
+          studentId: st.id,
+          studentName: st.fullName,
+          matricula: st.matricula || '',
+          tag: st.tag,
+          avatarUrl: st.avatarUrl || '',
+          submittedAt: '',
+          objectiveScore: 0,
+          maxObjectiveScore: 0,
+          essayScore: undefined,
+          maxEssayScore: act.maxGrade || 10,
+          status: 'pending',
+          essayAnswer: '',
+          teacherFeedback: '',
+          _isParticipationStub: true,
+        });
+      }
+    });
+    return Array.from(byId.values());
+  };
   
   const [expandedActId, setExpandedActId] = useState<string | null>(initialSelectedActivityId || null);
   const [expandedStudentId, setExpandedStudentId] = useState<string | null>(null);
@@ -137,16 +171,26 @@ export const CorrectionsView: React.FC<CorrectionsViewProps> = ({
   const handleToggleStudentRco = (originalAct: Activity, studentId: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     if (!onSaveActivity) return;
-    const currentList = Array.isArray(originalAct.rcoPostedStudentIds) ? originalAct.rcoPostedStudentIds : [];
+    const shadow = rcoShadowRef.current[originalAct.id];
+    const currentList =
+      shadow && Date.now() - shadow.ts < 1500
+        ? shadow.list
+        : Array.isArray(originalAct.rcoPostedStudentIds)
+        ? originalAct.rcoPostedStudentIds
+        : [];
     const exists = currentList.includes(studentId);
     const nextList = exists ? currentList.filter((id) => id !== studentId) : [...currentList, studentId];
+    rcoShadowRef.current[originalAct.id] = { list: nextList, ts: Date.now() };
     const totalSubs = (originalAct.submissions || []).length;
     const allPosted = totalSubs > 0 && (originalAct.submissions || []).every((s) => nextList.includes(s.studentId));
-    onSaveActivity({
-      ...originalAct,
-      rcoPostedStudentIds: nextList,
-      isRcoPosted: allPosted,
-    });
+    onSaveActivity(
+      {
+        ...originalAct,
+        rcoPostedStudentIds: nextList,
+        isRcoPosted: allPosted,
+      },
+      { silent: true, rcoOnly: true }
+    );
   };
 
   const handleRunAiEssayCorrection = async (act: Activity, sub: any, studentTurma?: string, sameClassSimilarity?: { matchCount: number; maxSimilarity: number; turma: string }) => {
@@ -168,7 +212,14 @@ export const CorrectionsView: React.FC<CorrectionsViewProps> = ({
       const minChars = Number(
         essayQuestion?.minCharacters || essayQuestion?.minChars || (act as any).minCharacters || (act as any).minChars || 150
       );
-      const maxEssayScore = Number(sub.maxEssayScore > 0 ? sub.maxEssayScore : act.maxGrade || 10);
+      const gradeDist = getActivityGradeDistribution(act as any);
+      const maxEssayScore = Number(
+        gradeDist.hasEssay && gradeDist.maxEssayGrade > 0
+          ? gradeDist.maxEssayGrade
+          : sub.maxEssayScore > 0
+          ? sub.maxEssayScore
+          : act.maxGrade || 10
+      );
 
       const res = await fetch("/api/gemini/correct-essay", {
         method: "POST",
@@ -224,6 +275,133 @@ export const CorrectionsView: React.FC<CorrectionsViewProps> = ({
     }
   };
 
+  const handleToggleBehaviorTag = (subKey: string, tag: string) => {
+    setBehaviorTagsMap((prev) => {
+      const current = prev[subKey] || [];
+      const next = current.includes(tag) ? current.filter((t) => t !== tag) : [...current, tag];
+      return { ...prev, [subKey]: next };
+    });
+  };
+
+  const handleRunParticipationAiFeedback = async (
+    act: Activity,
+    sub: any,
+    studentName: string
+  ) => {
+    const subKey = `${act.id}_${sub.studentId}`;
+    const rawScore =
+      draftScores[subKey] !== undefined
+        ? draftScores[subKey]
+        : sub.essayScore !== undefined
+        ? String(sub.essayScore)
+        : '';
+    const parsedScore = parseFloat(String(rawScore).replace(',', '.'));
+    if (rawScore === '' || isNaN(parsedScore)) {
+      triggerLocalToast('info', `Digite a nota de participação de ${studentName} antes de gerar o feedback da IA.`);
+      return;
+    }
+
+    setAiLoadingKey(subKey);
+    try {
+      const res = await fetch('/api/gemini/feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          studentName,
+          activityTitle: act.title,
+          grade: parsedScore,
+          maxGrade: act.maxGrade || 10,
+          evaluationFormat: 'participation_behavior',
+          behaviorTags: behaviorTagsMap[subKey] || [],
+          customInstructions: act.description || '',
+          feedbackType: 'serious',
+        }),
+      });
+      const data = await res.json();
+      if (data?.feedback) {
+        setDraftFeedbacks((prev) => ({ ...prev, [subKey]: data.feedback }));
+        triggerLocalToast('success', `Feedback de participação gerado pela IA para ${studentName}!`);
+      }
+    } catch {
+      triggerLocalToast('error', 'Falha ao gerar feedback de participação com a IA.');
+    } finally {
+      setAiLoadingKey(null);
+    }
+  };
+
+  const handleBatchParticipationAiFeedback = async (act: Activity, rows: any[]) => {
+    const candidates = rows.filter((sub) => {
+      const subKey = `${act.id}_${sub.studentId}`;
+      const rawScore =
+        draftScores[subKey] !== undefined
+          ? draftScores[subKey]
+          : sub.essayScore !== undefined
+          ? String(sub.essayScore)
+          : '';
+      const hasScore = rawScore !== '' && !isNaN(parseFloat(String(rawScore).replace(',', '.')));
+      const existingFb =
+        draftFeedbacks[subKey] !== undefined
+          ? draftFeedbacks[subKey]
+          : (sub.teacherFeedback || '');
+      return hasScore && !String(existingFb).trim();
+    });
+
+    if (candidates.length === 0) {
+      triggerLocalToast('info', 'Nenhum aluno com nota lançada e sem feedback pendente para gerar em lote.');
+      return;
+    }
+
+    setBatchAiActId(act.id);
+    let generatedCount = 0;
+    try {
+      for (const sub of candidates) {
+        const subKey = `${act.id}_${sub.studentId}`;
+        const matched = students.find((s) => s.id === sub.studentId);
+        const studentName = sub.studentName || matched?.fullName || 'Estudante';
+        const rawScore =
+          draftScores[subKey] !== undefined
+            ? draftScores[subKey]
+            : String(sub.essayScore ?? 0);
+        const parsedScore = parseFloat(String(rawScore).replace(',', '.'));
+
+        const res = await fetch('/api/gemini/feedback', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            studentName,
+            activityTitle: act.title,
+            grade: parsedScore,
+            maxGrade: act.maxGrade || 10,
+            evaluationFormat: 'participation_behavior',
+            behaviorTags: behaviorTagsMap[subKey] || [],
+            customInstructions: act.description || '',
+            feedbackType: 'serious',
+          }),
+        });
+        const data = await res.json();
+        if (data?.feedback) {
+          onUpdateSubmission(act.id, sub.studentId, parsedScore, data.feedback, 'graded');
+          setDraftFeedbacks((prev) => {
+            const next = { ...prev };
+            delete next[subKey];
+            return next;
+          });
+          setDraftScores((prev) => {
+            const next = { ...prev };
+            delete next[subKey];
+            return next;
+          });
+          generatedCount++;
+        }
+      }
+      triggerLocalToast('success', `${generatedCount} feedback(s) de participação gerados e salvos pela IA!`);
+    } catch {
+      triggerLocalToast('error', 'Erro parcial ao gerar feedbacks de participação em lote.');
+    } finally {
+      setBatchAiActId(null);
+    }
+  };
+
   const turmasDisponiveis = useMemo(() => extractAllTurmasFromData(students, activities.map((a) => a.turma)), [students, activities]);
 
   useEffect(() => {
@@ -268,15 +446,20 @@ export const CorrectionsView: React.FC<CorrectionsViewProps> = ({
       if (correctionFilter === 'inativas') {
         return isInactiveOrClosed;
       }
+      const isParticipationAct = isActivityParticipation(act);
       if (correctionFilter === 'pendentes') {
+        if (isParticipationAct) {
+          const rows = getParticipationRowsForActivity(act);
+          return rows.some((r) => r.status !== 'graded');
+        }
         return subs.some((s) => s.status === 'pending');
       }
       if (correctionFilter === 'corrigidas') {
         return subs.length > 0 && subs.some((s) => s.status === 'graded' || s.status === 'returned');
       }
 
-      // 'todas': exibe todas as atividades com entregas OU inativas/encerradas para consulta e devolução
-      return subs.length > 0 || isInactiveOrClosed;
+      // 'todas': exibe atividades com entregas, inativas/encerradas OU Participação e Comportamento
+      return subs.length > 0 || isInactiveOrClosed || isParticipationAct;
     });
   }, [activities, selectedTurmas, turmasDisponiveis, searchQuery, correctionFilter, students]);
 
@@ -588,15 +771,87 @@ export const CorrectionsView: React.FC<CorrectionsViewProps> = ({
                 </div>
 
                 {/* Gaveta de Alunos Pendentes / Corrigidos */}
-                {isExpanded && (
+                {isExpanded && (() => {
+                  const isParticipationAct = isActivityParticipation(originalAct);
+                  const drawerBaseSubs = isParticipationAct
+                    ? getParticipationRowsForActivity(originalAct)
+                    : displaySubs;
+                  const activeRcoFilter = rcoFilterByAct[originalAct.id] || 'todos';
+                  const rcoPostedSet = new Set(originalAct.rcoPostedStudentIds || []);
+                  const statusFilteredSubs = drawerBaseSubs.filter((sub) => {
+                    if (correctionFilter === 'pendentes') return sub.status === 'pending' || sub.status === 'returned';
+                    if (correctionFilter === 'corrigidas') return sub.status === 'graded';
+                    return true;
+                  });
+                  const rcoPostedCountInView = statusFilteredSubs.filter((s) => rcoPostedSet.has(s.studentId)).length;
+                  const rcoPendingCountInView = statusFilteredSubs.length - rcoPostedCountInView;
+                  const finalDrawerSubs = statusFilteredSubs.filter((sub) => {
+                    const isPosted = rcoPostedSet.has(sub.studentId);
+                    if (activeRcoFilter === 'com_rco') return isPosted;
+                    if (activeRcoFilter === 'sem_rco') return !isPosted;
+                    return true;
+                  });
+                  const actGradeDist = getActivityGradeDistribution(originalAct as any);
+
+                  return (
                   <div className="border-t border-border bg-background/50 divide-y divide-border">
-                    {/* Filtra as submissões dentro da gaveta com base no filtro global, e ordena pendentes primeiro */}
-                    {displaySubs
-                      .filter(sub => {
-                        if (correctionFilter === 'pendentes') return sub.status === 'pending' || sub.status === 'returned';
-                        if (correctionFilter === 'corrigidas') return sub.status === 'graded';
-                        return true;
-                      })
+                    {/* Barra Interna: Filtro RCO + Ações Rápidas de Participação */}
+                    <div className="px-4 py-2.5 bg-surface/60 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-muted flex items-center gap-1 mr-1">
+                          <Filter className="w-3 h-3 text-emerald-400" />
+                          <span>Filtro RCO:</span>
+                        </span>
+                        {([
+                          { key: 'todos', label: `Todos (${statusFilteredSubs.length})` },
+                          { key: 'sem_rco', label: `Sem RCO (${rcoPendingCountInView})` },
+                          { key: 'com_rco', label: `Com RCO (${rcoPostedCountInView})` },
+                        ] as const).map((opt) => (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            onClick={() =>
+                              setRcoFilterByAct((prev) => ({ ...prev, [originalAct.id]: opt.key }))
+                            }
+                            className={
+                              'px-2.5 py-1 rounded-lg text-[10px] font-bold border transition-all cursor-pointer ' +
+                              (activeRcoFilter === opt.key
+                                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                : 'bg-background text-muted hover:text-foreground border-border')
+                            }
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {actGradeDist.hasObjective && actGradeDist.hasEssay && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-sky-500/10 text-sky-300 border border-sky-500/25">
+                            {actGradeDist.distributionLabel}
+                          </span>
+                        )}
+                        {isParticipationAct && (
+                          <button
+                            type="button"
+                            disabled={batchAiActId === originalAct.id}
+                            onClick={() => handleBatchParticipationAiFeedback(originalAct, drawerBaseSubs)}
+                            className="px-3 py-1 rounded-lg text-[10px] font-black bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                            title="Gera e salva feedbacks automáticos pela IA para todos os alunos com nota lançada e ainda sem parecer"
+                          >
+                            <Sparkles className="w-3 h-3" />
+                            <span>
+                              {batchAiActId === originalAct.id
+                                ? 'Gerando Feedbacks IA...'
+                                : 'Gerar Feedbacks IA em Lote'}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Lista de alunos ordenada por turma e nome */}
+                    {finalDrawerSubs
                       .sort((a, b) => {
                         const stA = students.find(
                           (s) => s.id === a.studentId || (Boolean(s.matricula) && (s.matricula === a.matricula || s.matricula === a.studentId))
@@ -641,7 +896,9 @@ export const CorrectionsView: React.FC<CorrectionsViewProps> = ({
                       const resolvedStudentTurma = getTurmaLabel(
                         matchedStudent?.turma || (sub as any).turma || ''
                       );
-                      const classSimilarity = computeClassEssaySimilarity(originalAct, students, sub, 50);
+                      const classSimilarity = isParticipationAct
+                        ? { matchCount: 0, maxSimilarity: 0, turma: '', matches: [] as ReturnType<typeof computeClassEssaySimilarity>['matches'] }
+                        : computeClassEssaySimilarity(originalAct, students, sub, 50);
                       const groupRole = resolveGroupReplicationTargets(originalAct, students, sub.studentId, sub);
                       const isGameNoEssay = Boolean((originalAct.isGameActivity || originalAct.type === 'Jogo Avaliativo') && !(Number(sub.maxEssayScore || 0) > 0));
                       
@@ -704,7 +961,11 @@ export const CorrectionsView: React.FC<CorrectionsViewProps> = ({
                                   {sub.isPhysicalDelivery ? (
                                     <span className="bg-cyan-500/20 text-cyan-300 px-1.5 py-0.5 rounded">📄 Físico</span>
                                   ) : (
-                                    <span>{sub.status === 'graded' ? 'Avaliada' : 'Entregue'}: {sub.submittedAt || 'Recente'}</span>
+                                    <span>
+                                      {isParticipationAct && sub.status !== 'graded'
+                                        ? 'Aguardando nota de participação'
+                                        : `${sub.status === 'graded' ? 'Avaliada' : 'Entregue'}: ${sub.submittedAt || 'Recente'}`}
+                                    </span>
                                   )}
                                   {sub.status === 'graded' && (
                                     <span className="text-emerald-400 font-bold ml-1">Nota: {(Number(sub.objectiveScore||0) + Number(sub.essayScore||0) + Number(sub.extraPoints||0)).toFixed(1)}</span>
@@ -740,9 +1001,55 @@ export const CorrectionsView: React.FC<CorrectionsViewProps> = ({
                           {isStudentExpanded && (
                             <div className="p-4 bg-surface/50 border-t border-border space-y-4">
                               
-                              {/* Respostas do Aluno */}
+                              {/* Respostas do Aluno ou Painel de Participação */}
                               <div className="space-y-3">
-                                {sub.isPhysicalDelivery ? (
+                                {isParticipationAct ? (
+                                  <div className="bg-emerald-950/20 p-4 rounded-2xl border border-emerald-500/30 space-y-3">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <span className="text-[10px] font-black uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
+                                        <Star className="w-3.5 h-3.5" />
+                                        <span>Avaliação de Participação & Comportamento</span>
+                                      </span>
+                                      <button
+                                        type="button"
+                                        disabled={aiLoadingKey === subKey}
+                                        onClick={() => handleRunParticipationAiFeedback(originalAct, sub, resolvedStudentName)}
+                                        className="px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-400/40 text-[11px] font-black flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                      >
+                                        <Sparkles className="w-3.5 h-3.5" />
+                                        <span>
+                                          {aiLoadingKey === subKey
+                                            ? 'Gerando Feedback...'
+                                            : 'Gerar Feedback IA pela Nota'}
+                                        </span>
+                                      </button>
+                                    </div>
+                                    <p className="text-[11px] text-muted">
+                                      Digite a nota abaixo, marque observações opcionais e clique em <strong>Gerar Feedback IA pela Nota</strong> para criar o parecer personalizado.
+                                    </p>
+                                    <div className="flex flex-wrap gap-1.5">
+                                      {PARTICIPATION_QUICK_TAGS.map((tag) => {
+                                        const active = (behaviorTagsMap[subKey] || []).includes(tag);
+                                        return (
+                                          <button
+                                            key={tag}
+                                            type="button"
+                                            onClick={() => handleToggleBehaviorTag(subKey, tag)}
+                                            className={
+                                              'px-2.5 py-1 rounded-lg text-[10px] font-bold border transition-all cursor-pointer ' +
+                                              (active
+                                                ? 'bg-emerald-500/25 text-emerald-200 border-emerald-400/50'
+                                                : 'bg-background text-muted hover:text-foreground border-border')
+                                            }
+                                          >
+                                            {active ? '✓ ' : '+ '}
+                                            {tag}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                ) : sub.isPhysicalDelivery ? (
                                   <div className="bg-cyan-950/20 p-4 rounded-xl border border-cyan-500/30 text-xs text-cyan-200">
                                     <strong>Atenção:</strong> Esta avaliação foi entregue fisicamente (em papel). Digite a nota final e o parecer abaixo.
                                   </div>
@@ -959,14 +1266,32 @@ export const CorrectionsView: React.FC<CorrectionsViewProps> = ({
                               <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end pt-2">
                                 <div className="sm:col-span-3">
                                   <label className="text-[10px] font-bold text-muted uppercase tracking-wider block mb-1">
-                                    {isGameNoEssay ? 'Nota do Jogo' : 'Nota Dissertativa'}
+                                    {isParticipationAct
+                                      ? 'Nota de Participação'
+                                      : isGameNoEssay
+                                      ? 'Nota do Jogo'
+                                      : actGradeDist.hasObjective && actGradeDist.hasEssay
+                                      ? `Nota Dissertativa (40% • Máx ${actGradeDist.maxEssayGrade.toFixed(1)})`
+                                      : 'Nota Dissertativa'}
                                   </label>
                                   <input
                                     type="number"
                                     step="0.5"
                                     min="0"
-                                    max={isGameNoEssay ? (act.maxGrade || 10) : (sub.maxEssayScore || act.maxGrade || 10)}
-                                    placeholder={`Máx: ${isGameNoEssay ? (act.maxGrade || 10) : (sub.maxEssayScore || act.maxGrade || 10)}`}
+                                    max={
+                                      isParticipationAct || isGameNoEssay
+                                        ? (act.maxGrade || 10)
+                                        : actGradeDist.hasEssay && actGradeDist.maxEssayGrade > 0
+                                        ? actGradeDist.maxEssayGrade
+                                        : (sub.maxEssayScore || act.maxGrade || 10)
+                                    }
+                                    placeholder={`Máx: ${
+                                      isParticipationAct || isGameNoEssay
+                                        ? (act.maxGrade || 10)
+                                        : actGradeDist.hasEssay && actGradeDist.maxEssayGrade > 0
+                                        ? actGradeDist.maxEssayGrade
+                                        : (sub.maxEssayScore || act.maxGrade || 10)
+                                    }`}
                                     value={
                                       draftScores[subKey] !== undefined
                                         ? draftScores[subKey]
@@ -999,13 +1324,15 @@ export const CorrectionsView: React.FC<CorrectionsViewProps> = ({
                                   >
                                     <CheckCircle2 className="w-4 h-4" /> {sub.status === 'graded' ? 'Atualizar Nota' : 'Aprovar Nota'}
                                   </button>
-                                  <button
-                                    onClick={() => handleSaveGrade(act, sub.studentId, 'returned', sub, resolvedStudentName)}
-                                    className="py-2.5 px-3 bg-background hover:bg-orange-500/10 text-orange-400 border border-border hover:border-orange-500/40 font-bold text-[10px] rounded-xl transition-all flex items-center justify-center gap-1.5"
-                                    title="Devolver para o aluno refazer"
-                                  >
-                                    <RefreshCw className="w-4 h-4" /> <span className="sm:hidden">Devolver (Refazer)</span>
-                                  </button>
+                                  {!isParticipationAct && (
+                                    <button
+                                      onClick={() => handleSaveGrade(act, sub.studentId, 'returned', sub, resolvedStudentName)}
+                                      className="py-2.5 px-3 bg-background hover:bg-orange-500/10 text-orange-400 border border-border hover:border-orange-500/40 font-bold text-[10px] rounded-xl transition-all flex items-center justify-center gap-1.5"
+                                      title="Devolver para o aluno refazer"
+                                    >
+                                      <RefreshCw className="w-4 h-4" /> <span className="sm:hidden">Devolver (Refazer)</span>
+                                    </button>
+                                  )}
                                 </div>
                               </div>
 
@@ -1015,18 +1342,19 @@ export const CorrectionsView: React.FC<CorrectionsViewProps> = ({
                       );
                     })}
                     
-                    {/* Mensagem se não houver submissões no filtro atual da gaveta */}
-                    {subs.filter(sub => {
-                      if (correctionFilter === 'pendentes') return sub.status === 'pending' || sub.status === 'returned';
-                      if (correctionFilter === 'corrigidas') return sub.status === 'graded';
-                      return true;
-                    }).length === 0 && (
-                      <div className="p-4 text-center text-xs text-muted">
-                        Nenhum aluno nesta atividade corresponde ao filtro &quot;{correctionFilter}&quot;.
+                    {/* Mensagem se não houver alunos no filtro atual da gaveta */}
+                    {finalDrawerSubs.length === 0 && (
+                      <div className="p-6 text-center text-xs text-muted">
+                        {activeRcoFilter === 'sem_rco'
+                          ? 'Todos os alunos exibidos já tiveram a nota lançada no RCO.'
+                          : activeRcoFilter === 'com_rco'
+                          ? 'Nenhum aluno marcado com RCO lançado nesta visualização.'
+                          : 'Nenhuma entrega encontrada para o filtro selecionado.'}
                       </div>
                     )}
                   </div>
-                )}
+                  );
+                })()}
               </div>
             );
           })

@@ -313,14 +313,18 @@ export function getActivityGradeDistribution(activity: {
   let hasEssay = questions.some((q) => q.type === 'essay');
 
   if (questions.length === 0) {
-    if (activity.type === 'Redação' || activity.type === 'Projeto de pesquisa') {
+    if (
+      activity.type === 'Redação' ||
+      activity.type === 'Projeto de pesquisa' ||
+      activity.type === 'Participação e Comportamento'
+    ) {
       hasObjective = false;
       hasEssay = true;
     } else if (activity.type === 'Simulado') {
       hasObjective = true;
       hasEssay = false;
     } else {
-      hasObjective = true;
+      hasObjective = false;
       hasEssay = true;
     }
   }
@@ -330,17 +334,20 @@ export function getActivityGradeDistribution(activity: {
   let distributionLabel = '';
 
   if (hasObjective && hasEssay) {
-    maxObjectiveGrade = maxGrade * 0.5;
-    maxEssayGrade = maxGrade * 0.5;
-    distributionLabel = `50% Objetivas (${maxObjectiveGrade.toFixed(1)} pts) + 50% Dissertativas (${maxEssayGrade.toFixed(1)} pts)`;
+    maxObjectiveGrade = Math.round(maxGrade * 0.6 * 100) / 100;
+    maxEssayGrade = Math.round(maxGrade * 0.4 * 100) / 100;
+    distributionLabel = `60% Objetivas (${maxObjectiveGrade.toFixed(1)} pts) + 40% Dissertativas (${maxEssayGrade.toFixed(1)} pts)`;
   } else if (hasObjective) {
-    maxObjectiveGrade = maxGrade;
+    maxObjectiveGrade = Math.round(maxGrade * 100) / 100;
     maxEssayGrade = 0;
     distributionLabel = `100% Objetivas (${maxObjectiveGrade.toFixed(1)} pts)`;
   } else {
     maxObjectiveGrade = 0;
-    maxEssayGrade = maxGrade;
-    distributionLabel = `100% Dissertativas (${maxEssayGrade.toFixed(1)} pts)`;
+    maxEssayGrade = Math.round(maxGrade * 100) / 100;
+    distributionLabel =
+      activity.type === 'Participação e Comportamento'
+        ? `100% Participação e Comportamento (${maxEssayGrade.toFixed(1)} pts)`
+        : `100% Dissertativas (${maxEssayGrade.toFixed(1)} pts)`;
   }
 
   return { maxGrade, hasObjective, hasEssay, maxObjectiveGrade, maxEssayGrade, distributionLabel };
@@ -371,6 +378,11 @@ export function validateStudentName(rawName: string): {
     return { isValid: false, normalized, errorMessage: 'Mínimo de 3 caracteres válidos (A-Z).' };
   }
   return { isValid: true, normalized, hasSpecialCharsRemoved: rawName.toUpperCase().trim() !== normalized };
+}
+
+export function isActivityParticipation(act?: Activity | null): boolean {
+  if (!act) return false;
+  return act.type === 'Participação e Comportamento';
 }
 
 export function isActivityRecovery(act?: Activity | null): boolean {
@@ -779,12 +791,11 @@ export function recalculateActivityObjectiveSubmissions(
         }
       });
     } else {
-      // Respeita a escala já adotada na submissão (ex: 1 pt/questão do portal ou maxObjectiveGrade)
       const targetMax =
-        Number(sub.maxObjectiveScore) > 0
-          ? Number(sub.maxObjectiveScore)
-          : distribution.maxObjectiveGrade > 0
+        distribution.maxObjectiveGrade > 0
           ? distribution.maxObjectiveGrade
+          : Number(sub.maxObjectiveScore) > 0
+          ? Number(sub.maxObjectiveScore)
           : objQuestions.length;
       const ptsPerQuestion = targetMax / objQuestions.length;
       computedMaxObj = targetMax;
@@ -800,10 +811,17 @@ export function recalculateActivityObjectiveSubmissions(
 
     const nextObjectiveScore = Math.round(earnedScore * 100) / 100;
     const nextMaxObjectiveScore = Math.round(computedMaxObj * 100) / 100;
+    const nextMaxEssayScore =
+      distribution.hasEssay && distribution.maxEssayGrade > 0
+        ? distribution.maxEssayGrade
+        : sub.maxEssayScore;
     const prevScore = Number(sub.objectiveScore || 0);
 
     recalculatedCount++;
-    if (Math.abs(nextObjectiveScore - prevScore) > 0.001) {
+    if (
+      Math.abs(nextObjectiveScore - prevScore) > 0.001 ||
+      Math.abs(nextMaxObjectiveScore - Number(sub.maxObjectiveScore || 0)) > 0.001
+    ) {
       changedCount++;
     }
 
@@ -811,6 +829,7 @@ export function recalculateActivityObjectiveSubmissions(
       ...sub,
       objectiveScore: nextObjectiveScore,
       maxObjectiveScore: nextMaxObjectiveScore,
+      maxEssayScore: nextMaxEssayScore,
     };
   });
 

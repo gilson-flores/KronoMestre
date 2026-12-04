@@ -270,6 +270,7 @@ export const NewActivityModal: React.FC<NewActivityModalProps> = ({
 
     const isParallelRecovery = type === 'Recuperação Paralela';
     const isGame = type === 'Jogo Avaliativo';
+    const isParticipation = type === 'Participação e Comportamento';
 
     if (isGame && !gameData) {
       alert('Por favor, clique no botão "Gerar Roteiro do Jogo com IA (Gemini)" antes de salvar a atividade.');
@@ -287,16 +288,16 @@ export const NewActivityModal: React.FC<NewActivityModalProps> = ({
       status: 'Ativo',
       deadline: formattedDeadline,
       maxGrade,
-      allowGroupWork: isParallelRecovery ? false : (isGame ? gameExecutionContext === 'classroom_group' : allowGroupWork || type === 'Trabalho em grupo'),
-      activityGroups: !isParallelRecovery && (allowGroupWork || type === 'Trabalho em grupo' || (isGame && gameExecutionContext === 'classroom_group')) ? activityGroups : undefined,
-      securityFocusLock: isGame ? false : securityFocusLock,
-      securityBlockCopyStatement: isGame ? false : securityBlockCopyStatement,
-      securityBlockPasteEssay: isGame ? false : securityBlockPasteEssay,
+      allowGroupWork: isParallelRecovery || isParticipation ? false : (isGame ? gameExecutionContext === 'classroom_group' : allowGroupWork || type === 'Trabalho em grupo'),
+      activityGroups: !isParallelRecovery && !isParticipation && (allowGroupWork || type === 'Trabalho em grupo' || (isGame && gameExecutionContext === 'classroom_group')) ? activityGroups : undefined,
+      securityFocusLock: isGame || isParticipation ? false : securityFocusLock,
+      securityBlockCopyStatement: isGame || isParticipation ? false : securityBlockCopyStatement,
+      securityBlockPasteEssay: isGame || isParticipation ? false : securityBlockPasteEssay,
       isRecovery: isParallelRecovery || Boolean(recoveryFromId),
       recoveryFromId: isParallelRecovery && recoveryFromId ? recoveryFromId : undefined,
       recoveryApproach: isParallelRecovery ? 'Estudos de caso e aplicações práticas do cotidiano' : undefined,
       includedPneStudentIds,
-      questions,
+      questions: isParticipation ? [] : questions,
       isGameActivity: isGame,
       gameMode: isGame ? gameMode : undefined,
       executionContext: isGame ? gameExecutionContext : undefined,

@@ -3,41 +3,13 @@ import { DashboardCentralBody } from "@/components/parts/DashboardCentralBody";
 
 import React, { useState, useMemo } from 'react';
 import {
-  TrendingUp,
-  Bell,
-  BookOpenCheck,
-  AlertCircle,
-  Clock,
-  ArrowRight,
-  FileSpreadsheet,
-  Plus,
-  Users2,
-  GraduationCap,
-  CheckCircle2,
-  HeartHandshake,
-  FileText,
-  ChevronRight,
-  Sparkles,
-  Filter,
-  RefreshCw,
-  AlertTriangle,
-  Heart
+  TrendingUp, Bell, BookOpenCheck, AlertCircle, Clock, ArrowRight, FileSpreadsheet, Plus, Users2, GraduationCap, CheckCircle2, HeartHandshake, FileText, ChevronRight, Sparkles, Filter, RefreshCw, AlertTriangle, Heart
 } from 'lucide-react';
 
 import { Activity, StudentUser, TeacherUser } from '@/lib/types';
 import { DashboardLoadingSkeleton, StandardErrorState } from '@/components/LoadingState';
 import {
-  getCanonicalActivities,
-  getUnifiedActivityMetrics,
-  canStudentAccessActivity,
-  getOriginalTurmas,
-  isStudentPNE,
-  getSubmissionTotalGrade,
-  getChildRecoveryActivities,
-  getChildAdaptations,
-  isActivityRecovery,
-  isActivityAdapted,
-} from '@/lib/studentUtils';
+  getCanonicalActivities, getUnifiedActivityMetrics, canStudentAccessActivity, getOriginalTurmas, isStudentPNE, getSubmissionTotalGrade, getChildRecoveryActivities, getChildAdaptations, isActivityRecovery, isActivityAdapted, isActivityParticipation } from '@/lib/studentUtils';
 
 interface DashboardCentralViewProps {
   teacher?: TeacherUser;
@@ -144,16 +116,20 @@ export const DashboardCentralView: React.FC<DashboardCentralViewProps> = ({
       const uniqueSubCount = a.submissions ? a.submissions.length : 0;
       const metricsSub = Math.max(subCount, uniqueSubCount);
       
-      if (!isActivityRecovery(a) && !isActivityAdapted(a)) {
+      if (!isActivityRecovery(a) && !isActivityAdapted(a) && !isActivityParticipation(a)) {
         subs += metricsSub;
         exp += expectedStudentsCount;
         pend += pendingCount;
         if (pendingCount > 0) {
           pendingList.push({ activity: a, pendingCount, subCount: metricsSub, expectedCount: expectedStudentsCount });
         }
+      } else if (isActivityRecovery(a) && pendingCount > 0) {
+        // RP é opcional (não conta como falta/pendência do aluno), mas se o aluno enviou, entra na fila de correção do professor
+        pend += pendingCount;
+        pendingList.push({ activity: a, pendingCount, subCount: metricsSub, expectedCount: expectedStudentsCount });
       }
 
-      if (expectedStudentsCount > 0) {
+      if (expectedStudentsCount > 0 && !isActivityRecovery(a) && !isActivityParticipation(a)) {
         const rate = Math.min(100, Math.round((metricsSub / expectedStudentsCount) * 100));
         let shortTitle = a.title || "Sem Título";
         let typeIcon = "Avaliação";
@@ -198,7 +174,7 @@ export const DashboardCentralView: React.FC<DashboardCentralViewProps> = ({
     const todayList: Activity[] = [];
     const upcomingList: Array<{ activity: Activity; daysLeft: number; isToday: boolean }> = [];
 
-    activities.filter((a) => statusScopeFilter === "Todas" ? true : statusScopeFilter === "Ativo" ? a.status === "Ativo" : a.status !== "Ativo").forEach((a) => {
+    activities.filter((a) => !isActivityRecovery(a) && !isActivityParticipation(a) && (statusScopeFilter === "Todas" ? true : statusScopeFilter === "Ativo" ? a.status === "Ativo" : a.status !== "Ativo")).forEach((a) => {
       const deadDate = parseActivityDeadline(a.deadline);
       if (!deadDate) return;
       const diffMs = deadDate.getTime() - now.getTime();
