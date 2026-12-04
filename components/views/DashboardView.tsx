@@ -3,27 +3,10 @@ import { TurmaFilterDropdown, extractAllTurmasFromData, isTurmaMatchedByFilter }
 
 import React, { useState, useMemo } from 'react';
 import {
-  FileText,
-  Plus,
-  Search,
-  Filter,
-  Users,
-  Settings,
-  Edit,
-  Trash2,
-  FileDown,
-  CopyPlus,
-  HeartHandshake,
-  Clock,
-  CheckCircle2,
-  AlertCircle,
-  ChevronDown,
-  ChevronUp,
-  ShieldAlert,
-  Gamepad2
+  FileText, Plus, Search, Filter, Users, Settings, Edit, Trash2, FileDown, CopyPlus, HeartHandshake, Clock, CheckCircle2, AlertCircle, ChevronDown, ChevronUp, ShieldAlert, Gamepad2
 } from 'lucide-react';
 import { Activity, StudentUser } from '@/lib/types';
-import { getActivityGradeDistribution, getOriginalTurmas, getTurmaLabel , getActivityStudentAndSubmissionCounts } from "@/lib/studentUtils";
+import { getActivityGradeDistribution, getOriginalTurmas, getTurmaLabel, getActivityStudentAndSubmissionCounts, orderActivitiesHierarchically, formatShortActivityName } from '@/lib/studentUtils';
 
 interface DashboardViewProps {
   activities: Activity[];
@@ -68,26 +51,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const turmasDisponiveis = useMemo(() => extractAllTurmasFromData(students, activities.map((a) => a.turma)), [students, activities]);
 
   // Formatação padronizada: (Modo) AV1 ou RP1
-  const getShortActivityTitle = (act: Activity) => {
-    const isRec = Boolean(act.isRecovery || act.type === 'Recuperação Paralela' || act.recoveryFromId);
-    if (isRec) {
-      const recList = activities.filter(
-        (a) => a.isRecovery || a.type === 'Recuperação Paralela' || Boolean(a.recoveryFromId)
-      );
-      const idx = recList.findIndex((a) => a.id === act.id);
-      return `RP${idx >= 0 ? idx + 1 : 1}`;
-    }
-    const regList = activities.filter(
-      (a) => !a.isRecovery && a.type !== 'Recuperação Paralela' && !a.recoveryFromId
-    );
-    const idx = regList.findIndex((a) => a.id === act.id);
-    const num = idx >= 0 ? idx + 1 : 1;
-    const mode =
-      act.isGameActivity || act.gameData || act.type === 'Jogo Avaliativo'
-        ? 'KronoGame'
-        : act.type || 'Avaliação';
-    return `(${mode}) AV${num}`;
-  };
+  const getShortActivityTitle = (act: Activity) => formatShortActivityName(act, activities);
 
   const isDeadlineExpired = (deadlineStr?: string): boolean => {
     if (!deadlineStr || typeof deadlineStr !== "string") return false;
@@ -110,7 +74,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   };
 
   const filteredActivities = useMemo(() => {
-    return activities.filter((act) => {
+    const filtered = activities.filter((act) => {
       const hasPendingSubs = Array.isArray(act.submissions) && act.submissions.some((s) => s.status === "pending");
       const isOperationalForTeacher = !act.isRcoPosted || hasPendingSubs;
       if (statusFilter === "Ativo" && !isOperationalForTeacher) return false;
@@ -128,6 +92,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       }
       return true;
     });
+    return orderActivitiesHierarchically(filtered, activities);
   }, [activities, statusFilter, selectedTurmas, turmasDisponiveis, searchQuery]);
 
   const toggleExpand = (id: string) => {
@@ -256,7 +221,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             const isRec = Boolean(act.isRecovery || act.type === 'Recuperação Paralela' || act.recoveryFromId);
 
             return (
-              <div key={act.id} className="glass-panel rounded-3xl border border-border bg-surface shadow-md transition-all overflow-hidden">
+              <div
+                key={act.id}
+                className={`glass-panel rounded-3xl border bg-surface shadow-md transition-all overflow-hidden ${
+                  isRec ? 'ml-4 sm:ml-7 border-amber-500/35 border-l-4 border-l-amber-400' : 'border-border'
+                }`}
+              >
                 {/* Cabeçalho do Card (Visão Minimalista) */}
                 <div className="p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
                   

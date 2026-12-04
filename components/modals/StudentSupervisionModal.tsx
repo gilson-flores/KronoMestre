@@ -1,26 +1,9 @@
 'use client';
 
 import React, { useState, useMemo, useEffect } from 'react';
-import {
-  X,
-  FileText,
-  CheckCircle2,
-  Clock,
-  MessageSquare,
-  Save,
-  Eye,
-  Lock,
-  Unlock,
-  FileCheck,
-  TrendingUp,
-  Award,
-  AlertTriangle,
-  BarChart3,
-  ChevronDown,
-  ChevronUp,
-} from 'lucide-react';
+import { X, FileText, CheckCircle2, Clock, MessageSquare, Save, Eye, Lock, Unlock, FileCheck, TrendingUp, Award, AlertTriangle, BarChart3, ChevronDown, ChevronUp, } from 'lucide-react';
 import { StudentUser, Activity } from '@/lib/types';
-import { canStudentAccessActivity, isStudentPNE, isActivityAdapted } from '@/lib/studentUtils';
+import { canStudentAccessActivity, isStudentPNE, isActivityAdapted, isActivityRecovery, isActivityParticipation, orderActivitiesHierarchically, formatShortActivityName as formatCanonicalShortActivityName, evaluateStudentRecoveryStatus, getSubmissionTotalGrade } from '@/lib/studentUtils';
 
 interface StudentSupervisionModalProps {
   isOpen: boolean;
@@ -35,26 +18,7 @@ interface StudentSupervisionModalProps {
 }
 
 export function formatShortActivityName(act: Activity, allList: Activity[]): string {
-  const isRec = Boolean(act.isRecovery || act.type === 'Recuperação Paralela' || act.recoveryFromId);
-  if (isRec) {
-    const recList = allList.filter(
-      (a) => a.isRecovery || a.type === 'Recuperação Paralela' || Boolean(a.recoveryFromId)
-    );
-    const idx = recList.findIndex((a) => a.id === act.id);
-    return `RP${idx >= 0 ? idx + 1 : 1}`;
-  }
-
-  const regList = allList.filter(
-    (a) => !a.isRecovery && a.type !== 'Recuperação Paralela' && !a.recoveryFromId
-  );
-  const idx = regList.findIndex((a) => a.id === act.id);
-  const num = idx >= 0 ? idx + 1 : 1;
-  const modeLabel =
-    act.isGameActivity || act.gameData || act.type === 'Jogo Avaliativo'
-      ? 'KronoGame'
-      : act.type || 'Avaliação';
-
-  return `${modeLabel} AV${num}`;
+  return formatCanonicalShortActivityName(act, allList);
 }
 
 export const StudentSupervisionModal: React.FC<StudentSupervisionModalProps> = ({
@@ -80,7 +44,7 @@ export const StudentSupervisionModal: React.FC<StudentSupervisionModalProps> = (
     if (!student) return [];
     const isPne = isStudentPNE(student);
 
-    return activities.filter((act) => {
+    const filtered = activities.filter((act) => {
       const adapted = isActivityAdapted(act);
       const targetIds = act.includedPneStudentIds || [];
       const isExplicitlySelected =
@@ -97,6 +61,8 @@ export const StudentSupervisionModal: React.FC<StudentSupervisionModalProps> = (
       if (!canStudentAccessActivity(act, student)) return false;
       return true;
     });
+
+    return orderActivitiesHierarchically(filtered, activities);
   }, [activities, student]);
 
   useEffect(() => {
@@ -110,33 +76,89 @@ export const StudentSupervisionModal: React.FC<StudentSupervisionModalProps> = (
 
   const performanceStats = useMemo(() => {
     if (!student) {
-      return { total: 0, gradedCount: 0, pendingCorrectionCount: 0, missingCount: 0, returnedCount: 0, averageGrade: 0, deliveryRate: 0 };
+      return {
+        total: 0,
+        deliveredCount: 0,
+        gradedCount: 0,
+        pendingCorrectionCount: 0,
+        missingCount: 0,
+        returnedCount: 0,
+        averageGrade: 0,
+        deliveryRate: 0,
+      };
     }
 
-    let gradedCount = 0; let pendingCorrectionCount = 0; let missingCount = 0; let returnedCount = 0; let sumGrades = 0;
+    let deliverableTotal = 0;
+    let deliveredCount = 0;
+    let gradedCount = 0;
+    let pendingCorrectionCount = 0;
+    let missingCount = 0;
+    let returnedCount = 0;
+    let sumGrades = 0;
 
     studentActivities.forEach((act) => {
       const sub = act.submissions?.find(
-        (s) => s.studentId === student.id || (Boolean(student.matricula) && s.matricula === student.matricula) || s.studentName?.toLowerCase() === student.fullName?.toLowerCase()
+        (s) =>
+          s.studentId === student.id ||
+          (Boolean(student.matricula) && (s.matricula === student.matricula || s.studentId === student.matricula)) ||
+          s.studentName?.trim().toLowerCase() === student.fullName?.trim().toLowerCase()
       );
 
-      if (!sub || sub.status === 'draft') missingCount++;
-      else if (sub.status === 'graded') {
-        gradedCount++;
-        sumGrades += (Number(sub.objectiveScore) || 0) + (Number(sub.essayScore) || 0) + (Number(sub.extraPoints) || 0);
+      // Participação e Comportamento: lançamento exclusivo do professor (nunca conta como pendência do aluno)
+      if (isActivityParticipation(act)) {
+        if (sub && sub.status === 'graded') {
+          gradedCount++;
+          sumGrades += getSubmissionTotalGrade(sub);
+        }
+        return;
       }
-      else if (sub.status === 'pending') pendingCorrectionCount++;
-      else if (sub.status === 'returned') returnedCount++;
+
+      // Recuperação Paralela: só conta em entregas/pendências se nota da AV mãe < 60% (ou se aluno enviou)
+      if (isActivityRecovery(act)) {
+        const recEval = evaluateStudentRecoveryStatus(act, student, activities);
+        if (recEval.countsInDenominator) deliverableTotal++;
+        if (recEval.countsAsDelivered) deliveredCount++;
+
+        if (sub?.status === 'graded') {
+          gradedCount++;
+          sumGrades += getSubmissionTotalGrade(sub);
+        } else if (sub?.status === 'pending') {
+          pendingCorrectionCount++;
+        } else if (recEval.state === 'required_returned') {
+          returnedCount++;
+        } else if (recEval.state === 'required_pending') {
+          missingCount++;
+        }
+        return;
+      }
+
+      // Avaliações regulares / AEE obrigatórias
+      deliverableTotal++;
+      if (!sub || sub.status === 'draft') {
+        missingCount++;
+      } else if (sub.status === 'graded') {
+        gradedCount++;
+        deliveredCount++;
+        sumGrades += getSubmissionTotalGrade(sub);
+      } else if (sub.status === 'pending') {
+        pendingCorrectionCount++;
+        deliveredCount++;
+      } else if (sub.status === 'returned') {
+        returnedCount++;
+      }
     });
 
-    const total = studentActivities.length;
-    const delivered = gradedCount + pendingCorrectionCount;
     return {
-      total, gradedCount, pendingCorrectionCount, missingCount, returnedCount,
+      total: deliverableTotal,
+      deliveredCount,
+      gradedCount,
+      pendingCorrectionCount,
+      missingCount,
+      returnedCount,
       averageGrade: gradedCount > 0 ? Number((sumGrades / gradedCount).toFixed(1)) : 0,
-      deliveryRate: total > 0 ? Math.round((delivered / total) * 100) : 0,
+      deliveryRate: deliverableTotal > 0 ? Math.min(100, Math.round((deliveredCount / deliverableTotal) * 100)) : 0,
     };
-  }, [student, studentActivities]);
+  }, [student, studentActivities, activities]);
 
   if (!isOpen || !student) return null;
 
@@ -219,7 +241,7 @@ export const StudentSupervisionModal: React.FC<StudentSupervisionModalProps> = (
             <div className="p-3.5 rounded-2xl bg-background border border-border space-y-1">
               <span className="text-[10px] font-bold uppercase tracking-wider text-muted flex items-center gap-1"><TrendingUp className="w-3.5 h-3.5 text-emerald-400" /> Entrega</span>
               <div className="text-xl sm:text-2xl font-black text-emerald-400">{performanceStats.deliveryRate}%</div>
-              <span className="text-[10px] text-muted block">{performanceStats.gradedCount + performanceStats.pendingCorrectionCount} de {performanceStats.total} entregues</span>
+              <span className="text-[10px] text-muted block">{performanceStats.deliveredCount} de {performanceStats.total} entregues</span>
             </div>
             <div className="p-3.5 rounded-2xl bg-background border border-border space-y-1">
               <span className="text-[10px] font-bold uppercase tracking-wider text-muted flex items-center gap-1"><Clock className="w-3.5 h-3.5 text-sky-400" /> Em Correção</span>
@@ -242,35 +264,104 @@ export const StudentSupervisionModal: React.FC<StudentSupervisionModalProps> = (
             <div className="space-y-2.5">
               {studentActivities.map((act) => {
                 const shortName = formatShortActivityName(act, studentActivities);
-                const sub = act.submissions?.find((s) => s.studentId === student.id || s.matricula === student.matricula);
-                const isRecovery = Boolean(act.isRecovery || act.type === 'Recuperação Paralela' || act.recoveryFromId);
-
-                let parentScore: number | null = null;
-                if (isRecovery) {
-                  const parentAct = activities.find((p) => p.id === act.recoveryFromId) || activities.find((p) => !p.isRecovery && p.type !== 'Recuperação Paralela' && p.turma === act.turma && p.id !== act.id);
-                  const parentSub = parentAct?.submissions?.find((s) => s.studentId === student.id || s.matricula === student.matricula);
-                  if (parentSub) {
-                    parentScore = (Number(parentSub.objectiveScore) || 0) + (Number(parentSub.essayScore) || 0) + (Number(parentSub.extraPoints) || 0);
-                  }
-                }
-
-                const isLockedByGradeAboveSix = isRecovery && parentScore !== null && parentScore >= 6.0;
-                const isManuallyAuthorized = Boolean(
-                  act.authorizedRecoveryStudentIds?.includes(student.id) || (student.matricula && act.authorizedRecoveryStudentIds?.includes(student.matricula)) || student.authorizedRecoveryActivityIds?.includes(act.id)
+                const sub = act.submissions?.find(
+                  (s) =>
+                    s.studentId === student.id ||
+                    (Boolean(student.matricula) && (s.matricula === student.matricula || s.studentId === student.matricula)) ||
+                    s.studentName?.trim().toLowerCase() === student.fullName?.trim().toLowerCase()
                 );
+                const isRecovery = isActivityRecovery(act);
+                const isParticipation = isActivityParticipation(act);
+                const recEval = isRecovery
+                  ? evaluateStudentRecoveryStatus(act, student, activities)
+                  : null;
 
-                const totalScore = sub ? (Number(sub.objectiveScore) || 0) + (Number(sub.essayScore) || 0) + (Number(sub.extraPoints) || 0) : null;
+                const totalScore = sub ? getSubmissionTotalGrade(sub) : null;
                 const isExpanded = expandedActivityId === act.id;
 
                 return (
-                  <div key={act.id} className="p-3.5 rounded-2xl bg-background border border-border space-y-2.5">
+                  <div
+                    key={act.id}
+                    className={`p-3.5 rounded-2xl bg-background border space-y-2.5 transition-all ${
+                      isRecovery
+                        ? 'ml-4 sm:ml-7 border-amber-500/30 border-l-4 border-l-amber-400 bg-amber-500/[0.02]'
+                        : isParticipation
+                        ? 'border-emerald-500/30 bg-emerald-500/[0.02]'
+                        : 'border-border'
+                    }`}
+                  >
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                       <div className="flex items-center gap-2 flex-wrap min-w-0">
-                        <span className={`text-xs font-black px-2.5 py-1 rounded-lg border ${isRecovery ? 'bg-amber-500/20 text-amber-300 border-amber-500/40' : 'bg-primary/20 text-primary border-primary/40'}`}>{shortName}</span>
-                        
-                        {sub?.isPhysicalDelivery && <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">📄 Analógica</span>}
-                        
-                        {!sub ? <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-500/15 text-rose-400 border border-rose-500/30">Pendente</span> : sub.status === 'pending' ? <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-sky-500/20 text-sky-300 border border-sky-500/40">⏳ A Corrigir</span> : sub.status === 'graded' ? <span className="text-[11px] font-extrabold px-2.5 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">Nota: {totalScore?.toFixed(1)} / {act.maxGrade || 10}</span> : <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-orange-500/20 text-orange-300 border border-orange-500/40">↩️ Devolvida</span>}
+                        {isRecovery && (
+                          <span className="text-xs font-black text-amber-400/80 select-none" aria-hidden="true">
+                            └─
+                          </span>
+                        )}
+                        <span
+                          className={`text-xs font-black px-2.5 py-1 rounded-lg border shrink-0 ${
+                            isRecovery
+                              ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                              : isParticipation
+                              ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                              : 'bg-primary/20 text-primary border-primary/40'
+                          }`}
+                        >
+                          {shortName}
+                        </span>
+                        <span
+                          className="text-xs font-semibold text-muted truncate max-w-[200px] sm:max-w-[290px]"
+                          title={act.title}
+                        >
+                          {act.title}
+                        </span>
+
+                        {sub?.isPhysicalDelivery && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">
+                            📄 Analógica
+                          </span>
+                        )}
+
+                        {sub && sub.status === 'graded' ? (
+                          <span className="text-[11px] font-extrabold px-2.5 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                            Nota: {totalScore?.toFixed(1)} / {act.maxGrade || 10}
+                            {isRecovery &&
+                            recEval?.parentGrade !== null &&
+                            totalScore !== null &&
+                            totalScore > (recEval?.parentGrade ?? 0)
+                              ? ' ↑ Recuperou'
+                              : ''}
+                          </span>
+                        ) : sub && sub.status === 'pending' ? (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-sky-500/20 text-sky-300 border border-sky-500/40">
+                            ⏳ A Corrigir
+                          </span>
+                        ) : sub && sub.status === 'returned' ? (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-orange-500/20 text-orange-300 border border-orange-500/40">
+                            ↩️ Devolvida
+                          </span>
+                        ) : isParticipation ? (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-500/15 text-slate-300 border border-slate-500/30">
+                            Lançamento do Professor
+                          </span>
+                        ) : isRecovery && recEval ? (
+                          recEval.state === 'required_pending' ? (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-500/15 text-rose-300 border border-rose-500/35">
+                              ⚠️ RP Necessária (AV {recEval.parentGrade?.toFixed(1)})
+                            </span>
+                          ) : recEval.state === 'optional_dispensed' ? (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-300/90 border border-emerald-500/25">
+                              Dispensado • Opcional (AV {recEval.parentGrade?.toFixed(1)})
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300 border border-indigo-400/30">
+                              Opcional • Aguardando nota da AV
+                            </span>
+                          )
+                        ) : (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-500/15 text-rose-400 border border-rose-500/30">
+                            Pendente
+                          </span>
+                        )}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2 shrink-0">

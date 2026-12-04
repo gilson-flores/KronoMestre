@@ -1,30 +1,10 @@
 'use client';
 
 import React, { useState, useMemo, useEffect } from 'react';
-import {
-  FileSpreadsheet,
-  Users,
-  BookOpen,
-  Search,
-  CheckCircle2,
-  Clock,
-  AlertCircle,
-  Copy,
-  Check,
-  Download,
-  FileText,
-  CheckSquare,
-  Square,
-} from 'lucide-react';
+import { FileSpreadsheet, Users, BookOpen, Search, CheckCircle2, Clock, AlertCircle, Copy, Check, Download, FileText, CheckSquare, Square, } from 'lucide-react';
 import { Activity, StudentUser, TeacherUser } from '@/lib/types';
 import {
-  canStudentAccessActivity,
-  isStudentPNE,
-  getOriginalTurmas,
-  getChildRecoveryActivities,
-  getChildAdaptations,
-  isActivityRecovery,
-} from '@/lib/studentUtils';
+  canStudentAccessActivity, isStudentPNE, getOriginalTurmas, getChildRecoveryActivities, getChildAdaptations, isActivityRecovery, orderActivitiesHierarchically } from '@/lib/studentUtils';
 import { formatAvatarUrl } from '@/lib/utils';
 import { initialTeacher } from '@/lib/initialData';
 import { getScopedLocalStorageItem, setScopedLocalStorageItem } from '@/lib/cacheUtils';
@@ -124,12 +104,14 @@ export const PostagemRcoView: React.FC<PostagemRcoViewProps> = ({
   const activitiesForTurma = useMemo(() => {
     if (selectedTurmas.includes('none')) return [];
     const isAll = selectedTurmas.length === 0 || selectedTurmas.includes('all') || (allTurmas.length > 0 && selectedTurmas.length >= allTurmas.length);
-    if (isAll) return activities;
-    return activities.filter((act) => selectedTurmas.some((sel) => canStudentAccessActivity(act.turma, sel)));
+    const list = isAll
+      ? activities
+      : activities.filter((act) => selectedTurmas.some((sel) => canStudentAccessActivity(act.turma, sel)));
+    return orderActivitiesHierarchically(list, activities);
   }, [activities, selectedTurmas, allTurmas]);
 
   const allSystemActivities = useMemo(() => {
-    return [...activities].sort((a, b) => a.title.localeCompare(b.title));
+    return orderActivitiesHierarchically(activities, activities);
   }, [activities]);
 
   const currentActivity = useMemo(() => {

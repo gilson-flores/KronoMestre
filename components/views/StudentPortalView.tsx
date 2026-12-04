@@ -8,7 +8,7 @@ import { Activity, StudentUser, TeacherUser } from '@/lib/types';
 import {
   Home, Gamepad2, BarChart3, User, ExternalLink, BookOpen, Clock, CheckCircle2, Send, MessageSquare, LogOut, Sun, Moon, ChevronRight, ChevronLeft, Users, UserPlus, X, FileText, Video, KeyRound, Link2, Play, RefreshCw, CheckCheck, Sparkles, Camera, Check, } from 'lucide-react';
 import { standardizeTurmaCode, doesItemMatchStudentTurma, getEligibleClassmatesForGroup, canStudentSubmitGroupActivity } from '@/lib/groupActivityUtils';
-import { isActivityKronoGame, isActivityAdapted, isActivityRecovery, isActivityParticipation, getActivityGradeDistribution } from '@/lib/studentUtils';
+import { isActivityKronoGame, isActivityAdapted, isActivityRecovery, isActivityParticipation, getActivityGradeDistribution, orderActivitiesHierarchically, evaluateStudentRecoveryStatus } from '@/lib/studentUtils';
 import { DebatePaperlessView } from '@/components/views/DebatePaperlessView';
 import { KronoGamePlayer } from '@/components/views/KronoGamePlayer';
 
@@ -262,15 +262,22 @@ export const StudentPortalView: React.FC<StudentPortalViewProps> = ({
       });
     });
 
-    return { studentActivities: list, mySubmissionsMap: subMap };
+    return { studentActivities: orderActivitiesHierarchically(list, activities), mySubmissionsMap: subMap };
   }, [activities, activeStudent, studentTurmaStd]);
 
   const pendingActivities = useMemo(
     () =>
-      studentActivities.filter(
-        (a) => !mySubmissionsMap.has(a.id) && !isActivityRecovery(a) && !isActivityParticipation(a)
-      ),
-    [studentActivities, mySubmissionsMap]
+      studentActivities.filter((a) => {
+        if (mySubmissionsMap.has(a.id)) return false;
+        if (isActivityParticipation(a)) return false;
+        if (isActivityRecovery(a)) {
+          return activeStudent
+            ? evaluateStudentRecoveryStatus(a, activeStudent, activities).countsAsPending
+            : false;
+        }
+        return true;
+      }),
+    [studentActivities, mySubmissionsMap, activeStudent, activities]
   );
 
   const completedActivities = useMemo(

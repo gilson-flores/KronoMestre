@@ -1011,3 +1011,349 @@ export function computeClassEssaySimilarity(
     matches,
   };
 }
+
+
+// ============================================================================
+// HIERARQUIA UNIFICADA DE AVALIAÇÕES (AV -> RP -> AEE -> PART) E REGRA DE RP
+// ============================================================================
+
+export function findParentActivityForRecovery(
+  recoveryAct: Activity,
+  allActivities: Activity[]
+): Activity | null {
+  if (!recoveryAct || !Array.isArray(allActivities) || allActivities.length === 0) return null;
+
+  const canonicalAvs = allActivities.filter(
+    (a) => !isActivityRecovery(a) && !isActivityAdapted(a) && !isActivityParticipation(a)
+  );
+
+  if (recoveryAct.recoveryFromId) {
+    const direct = canonicalAvs.find((a) => a.id === recoveryAct.recoveryFromId);
+    if (direct) return direct;
+  }
+
+  if (recoveryAct.linkedActivityId) {
+    const linked = canonicalAvs.find((a) => a.id === recoveryAct.linkedActivityId);
+    if (linked) return linked;
+  }
+
+  for (const av of canonicalAvs) {
+    const childRecs = getChildRecoveryActivities(av, allActivities);
+    if (childRecs.some((r) => r.id === recoveryAct.id)) {
+      return av;
+    }
+  }
+
+  return null;
+}
+
+export function findParentActivityForAdaptation(
+  adaptedAct: Activity,
+  allActivities: Activity[]
+): Activity | null {
+  if (!adaptedAct || !Array.isArray(allActivities) || allActivities.length === 0) return null;
+
+  const canonicalAvs = allActivities.filter(
+    (a) => !isActivityRecovery(a) && !isActivityAdapted(a) && !isActivityParticipation(a)
+  );
+
+  if (adaptedAct.adaptedFromId) {
+    const direct = canonicalAvs.find((a) => a.id === adaptedAct.adaptedFromId);
+    if (direct) return direct;
+  }
+
+  if (adaptedAct.linkedActivityId) {
+    const linked = canonicalAvs.find((a) => a.id === adaptedAct.linkedActivityId);
+    if (linked) return linked;
+  }
+
+  for (const av of canonicalAvs) {
+    const childAdaps = getChildAdaptations(av, allActivities);
+    if (childAdaps.some((ad) => ad.id === adaptedAct.id)) {
+      return av;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Ordena qualquer lista de atividades na hierarquia padrão do professor:
+ * AV1 -> RP1 (e AEE da AV1) -> AV2 -> RP2 -> ... -> RPs/AEEs avulsas -> PART (Participação).
+ */
+export function orderActivitiesHierarchically(
+  list: Activity[],
+  referenceAllActivities?: Activity[]
+): Activity[] {
+  if (!Array.isArray(list) || list.length <= 1) return Array.isArray(list) ? [...list] : [];
+
+  const pool =
+    Array.isArray(referenceAllActivities) && referenceAllActivities.length > 0
+      ? referenceAllActivities
+      : list;
+
+  const listIds = new Set(list.map((a) => a.id));
+  const byId = new Map<string, Activity>();
+  list.forEach((a) => byId.set(a.id, a));
+
+  const canonicalAvs = list.filter(
+    (a) => !isActivityRecovery(a) && !isActivityAdapted(a) && !isActivityParticipation(a)
+  );
+  const recoveries = list.filter((a) => isActivityRecovery(a));
+  const adaptations = list.filter((a) => isActivityAdapted(a) && !isActivityRecovery(a));
+  const participations = list.filter((a) => isActivityParticipation(a));
+
+  const recByParent = new Map<string, Activity[]>();
+  const orphanRecoveries: Activity[] = [];
+  recoveries.forEach((rec) => {
+    const parent = findParentActivityForRecovery(rec, pool);
+    if (parent && listIds.has(parent.id)) {
+      const bucket = recByParent.get(parent.id) || [];
+      bucket.push(rec);
+      recByParent.set(parent.id, bucket);
+    } else {
+      orphanRecoveries.push(rec);
+    }
+  });
+
+  const adapByParent = new Map<string, Activity[]>();
+  const orphanAdaptations: Activity[] = [];
+  adaptations.forEach((adp) => {
+    const parent = findParentActivityForAdaptation(adp, pool);
+    if (parent && listIds.has(parent.id)) {
+      const bucket = adapByParent.get(parent.id) || [];
+      bucket.push(adp);
+      adapByParent.set(parent.id, bucket);
+    } else {
+      orphanAdaptations.push(adp);
+    }
+  });
+
+  const ordered: Activity[] = [];
+  const placed = new Set<string>();
+
+  const pushUnique = (item: Activity) => {
+    if (!placed.has(item.id) && byId.has(item.id)) {
+      placed.add(item.id);
+      ordered.push(item);
+    }
+  };
+
+  canonicalAvs.forEach((av) => {
+    pushUnique(av);
+    (recByParent.get(av.id) || []).forEach(pushUnique);
+    (adapByParent.get(av.id) || []).forEach(pushUnique);
+  });
+
+  orphanRecoveries.forEach(pushUnique);
+  orphanAdaptations.forEach(pushUnique);
+  participations.forEach(pushUnique);
+
+  // Garantia absoluta contra perda de qualquer registro fora das categorias acima
+  list.forEach(pushUnique);
+
+  return ordered;
+}
+
+/**
+ * Rótulo curto padronizado em todo o sistema:
+ * - Avaliações regulares: AV1 • Tipo, AV2 • Tipo...
+ * - Recuperação Paralela: RP1, RP2... (sincronizada com o número da AV mãe)
+ * - Adaptação AEE: (AEE) AV1...
+ * - Participação e Comportamento: PART (ou PART 1, PART 2 se houver múltiplas)
+ */
+export function formatShortActivityName(act: Activity, allList: Activity[]): string {
+  const safeList = Array.isArray(allList) && allList.length > 0 ? allList : [act];
+
+  if (isActivityParticipation(act)) {
+    const partList = safeList.filter((a) => isActivityParticipation(a));
+    if (partList.length <= 1) return 'PART • Participação';
+    const idx = partList.findIndex((a) => a.id === act.id);
+    return `PART${idx >= 0 ? idx + 1 : 1} • Participação`;
+  }
+
+  const canonicalAvs = safeList.filter(
+    (a) => !isActivityRecovery(a) && !isActivityAdapted(a) && !isActivityParticipation(a)
+  );
+
+  if (isActivityRecovery(act)) {
+    const parent = findParentActivityForRecovery(act, safeList);
+    if (parent) {
+      const parentIdx = canonicalAvs.findIndex((a) => a.id === parent.id);
+      if (parentIdx >= 0) {
+        const siblingRecs = safeList.filter(
+          (a) => isActivityRecovery(a) && findParentActivityForRecovery(a, safeList)?.id === parent.id
+        );
+        if (siblingRecs.length > 1) {
+          const subIdx = siblingRecs.findIndex((a) => a.id === act.id);
+          return `RP${parentIdx + 1}.${subIdx >= 0 ? subIdx + 1 : 1}`;
+        }
+        return `RP${parentIdx + 1}`;
+      }
+    }
+    const recList = safeList.filter((a) => isActivityRecovery(a));
+    const idx = recList.findIndex((a) => a.id === act.id);
+    return `RP${idx >= 0 ? idx + 1 : 1}`;
+  }
+
+  if (isActivityAdapted(act)) {
+    const parent = findParentActivityForAdaptation(act, safeList);
+    if (parent) {
+      const parentIdx = canonicalAvs.findIndex((a) => a.id === parent.id);
+      if (parentIdx >= 0) {
+        return `(AEE) AV${parentIdx + 1}`;
+      }
+    }
+    const adpList = safeList.filter((a) => isActivityAdapted(a) && !isActivityRecovery(a));
+    const idx = adpList.findIndex((a) => a.id === act.id);
+    return `(AEE) AV${idx >= 0 ? idx + 1 : 1}`;
+  }
+
+  const idx = canonicalAvs.findIndex((a) => a.id === act.id);
+  const num = idx >= 0 ? idx + 1 : 1;
+  const modeLabel =
+    act.isGameActivity || act.gameData || act.type === 'Jogo Avaliativo'
+      ? 'KronoGame'
+      : act.type || 'Avaliação';
+
+  return `AV${num} • ${modeLabel}`;
+}
+
+export interface StudentRecoveryEvaluation {
+  state:
+    | 'required_pending'
+    | 'required_returned'
+    | 'submitted_pending_grade'
+    | 'completed'
+    | 'optional_dispensed'
+    | 'awaiting_parent';
+  countsInDenominator: boolean;
+  countsAsPending: boolean;
+  countsAsDelivered: boolean;
+  parentActivity: Activity | null;
+  parentGrade: number | null;
+  cutoffGrade: number;
+}
+
+/**
+ * Regra condicional da Recuperação Paralela por aluno:
+ * Só entra na contagem de entregas esperadas e pendências se o aluno obteve nota
+ * inferior a 60% da nota máxima (ex.: < 6,0 em 10,0) na atividade mãe — ou se o aluno enviou a RP.
+ */
+export function evaluateStudentRecoveryStatus(
+  recoveryAct: Activity,
+  student: StudentUser,
+  allActivities: Activity[],
+  thresholdRatio = 0.6
+): StudentRecoveryEvaluation {
+  const findSubForStudent = (act?: Activity | null) =>
+    act?.submissions?.find(
+      (s) =>
+        s.studentId === student.id ||
+        (Boolean(student.matricula) &&
+          (s.matricula === student.matricula || s.studentId === student.matricula)) ||
+        (Boolean(student.fullName) &&
+          s.studentName?.trim().toLowerCase() === student.fullName.trim().toLowerCase())
+    );
+
+  const parentActivity = findParentActivityForRecovery(recoveryAct, allActivities);
+  const recSub = findSubForStudent(recoveryAct);
+
+  let parentSub = findSubForStudent(parentActivity);
+  let parentMaxGrade = Number(parentActivity?.maxGrade || 10);
+
+  if (!parentSub && parentActivity) {
+    const childAdaps = getChildAdaptations(parentActivity, allActivities);
+    for (const adp of childAdaps) {
+      const adpSub = findSubForStudent(adp);
+      if (adpSub) {
+        parentSub = adpSub;
+        parentMaxGrade = Number(adp.maxGrade || parentActivity.maxGrade || 10);
+        break;
+      }
+    }
+  }
+
+  const isParentGraded = Boolean(
+    parentSub &&
+      (parentSub.status === 'graded' ||
+        (parentSub.status !== 'pending' &&
+          parentSub.status !== 'draft' &&
+          parentSub.status !== 'returned' &&
+          (Number(parentSub.objectiveScore || 0) > 0 || Number(parentSub.essayScore || 0) > 0)))
+  );
+
+  const parentGrade = isParentGraded && parentSub ? getSubmissionTotalGrade(parentSub) : null;
+  const cutoffGrade = Math.round(parentMaxGrade * thresholdRatio * 10) / 10;
+  const isBelowCutoff = parentGrade !== null && parentGrade < cutoffGrade;
+
+  if (recSub && recSub.status === 'graded') {
+    return {
+      state: 'completed',
+      countsInDenominator: true,
+      countsAsPending: false,
+      countsAsDelivered: true,
+      parentActivity,
+      parentGrade,
+      cutoffGrade,
+    };
+  }
+
+  if (recSub && recSub.status === 'pending') {
+    return {
+      state: 'submitted_pending_grade',
+      countsInDenominator: true,
+      countsAsPending: false,
+      countsAsDelivered: true,
+      parentActivity,
+      parentGrade,
+      cutoffGrade,
+    };
+  }
+
+  if (recSub && recSub.status === 'returned') {
+    return {
+      state: 'required_returned',
+      countsInDenominator: true,
+      countsAsPending: true,
+      countsAsDelivered: false,
+      parentActivity,
+      parentGrade,
+      cutoffGrade,
+    };
+  }
+
+  if (isBelowCutoff) {
+    return {
+      state: 'required_pending',
+      countsInDenominator: true,
+      countsAsPending: true,
+      countsAsDelivered: false,
+      parentActivity,
+      parentGrade,
+      cutoffGrade,
+    };
+  }
+
+  if (parentGrade !== null && parentGrade >= cutoffGrade) {
+    return {
+      state: 'optional_dispensed',
+      countsInDenominator: false,
+      countsAsPending: false,
+      countsAsDelivered: false,
+      parentActivity,
+      parentGrade,
+      cutoffGrade,
+    };
+  }
+
+  return {
+    state: 'awaiting_parent',
+    countsInDenominator: false,
+    countsAsPending: false,
+    countsAsDelivered: false,
+    parentActivity,
+    parentGrade,
+    cutoffGrade,
+  };
+}

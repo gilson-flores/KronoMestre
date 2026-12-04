@@ -6,7 +6,7 @@ import {
   CheckCircle2, AlertTriangle, RefreshCw, Search, Filter, Users, ChevronDown, ChevronUp, FileCheck, FileText, Clock, Crown, Sparkles, Star
 } from 'lucide-react';
 import { Activity, StudentUser } from '@/lib/types';
-import { getOriginalTurmas, getTurmaLabel, getYearFromTurma, isActivityAdapted, getActivityStudentAndSubmissionCounts, recalculateActivityObjectiveSubmissions, computeClassEssaySimilarity, getActivityGradeDistribution, isActivityParticipation, canStudentAccessActivity } from '@/lib/studentUtils';
+import { getOriginalTurmas, getTurmaLabel, getYearFromTurma, isActivityAdapted, getActivityStudentAndSubmissionCounts, recalculateActivityObjectiveSubmissions, computeClassEssaySimilarity, getActivityGradeDistribution, isActivityParticipation, canStudentAccessActivity, orderActivitiesHierarchically, formatShortActivityName as formatCanonicalShortActivityName } from '@/lib/studentUtils';
 import { resolveGroupReplicationTargets } from '@/lib/groupActivityUtils';
 
 interface CorrectionsViewProps {
@@ -29,23 +29,7 @@ interface CorrectionsViewProps {
 }
 
 export function formatShortActivityName(act: Activity, allList: Activity[]): string {
-  const isRec = Boolean(act.isRecovery || act.type === 'Recuperação Paralela' || act.recoveryFromId);
-  if (isRec) {
-    const recList = allList.filter((a) => a.isRecovery || a.type === 'Recuperação Paralela' || Boolean(a.recoveryFromId));
-    const idx = recList.findIndex((a) => a.id === act.id);
-    return `RP${idx >= 0 ? idx + 1 : 1}`;
-  }
-  const isAdapted = isActivityAdapted(act) || act.activityDomain === 'adapted_aee';
-  if (isAdapted) {
-    const adpList = allList.filter((a) => isActivityAdapted(a) || a.activityDomain === 'adapted_aee');
-    const idx = adpList.findIndex((a) => a.id === act.id);
-    return `(AEE) AV${idx >= 0 ? idx + 1 : 1}`;
-  }
-  const regList = allList.filter((a) => !a.isRecovery && a.type !== 'Recuperação Paralela' && !a.recoveryFromId && !isActivityAdapted(a) && a.activityDomain !== 'adapted_aee');
-  const idx = regList.findIndex((a) => a.id === act.id);
-  const num = idx >= 0 ? idx + 1 : 1;
-  const modeLabel = act.isGameActivity || act.gameData || act.type === 'Jogo Avaliativo' ? 'KronoGame' : act.type || 'Avaliação';
-  return `(${modeLabel}) AV${num}`;
+  return formatCanonicalShortActivityName(act, allList);
 }
 
 export const CorrectionsView: React.FC<CorrectionsViewProps> = ({
@@ -415,7 +399,7 @@ export const CorrectionsView: React.FC<CorrectionsViewProps> = ({
 
   // Filtra as atividades que possuem envios baseados no filtro atual (Pendentes, Corrigidas ou Todas com entregas)
   const filteredActivities = useMemo(() => {
-    return activities.filter((act) => {
+    const filtered = activities.filter((act) => {
       if (!isTurmaMatchedByFilter(act.turma, selectedTurmas, turmasDisponiveis, 'activity')) {
         return false;
       }
@@ -461,6 +445,7 @@ export const CorrectionsView: React.FC<CorrectionsViewProps> = ({
       // 'todas': exibe atividades com entregas, inativas/encerradas OU Participação e Comportamento
       return subs.length > 0 || isInactiveOrClosed || isParticipationAct;
     });
+    return orderActivitiesHierarchically(filtered, activities);
   }, [activities, selectedTurmas, turmasDisponiveis, searchQuery, correctionFilter, students]);
 
   const totalPendingGlobal = useMemo(() => {
@@ -691,7 +676,12 @@ export const CorrectionsView: React.FC<CorrectionsViewProps> = ({
             const progress = totalStudents > 0 ? Math.round((totalDelivered / totalStudents) * 100) : 0;
 
             return (
-              <div key={act.id} className="glass-panel rounded-3xl border border-border bg-surface shadow-md transition-all overflow-hidden">
+              <div
+                key={act.id}
+                className={`glass-panel rounded-3xl border bg-surface shadow-md transition-all overflow-hidden ${
+                  isRec ? 'ml-4 sm:ml-7 border-amber-500/35 border-l-4 border-l-amber-400' : 'border-border'
+                }`}
+              >
                 {/* Card Minimalista da Atividade (Com Progress Bar) */}
                 <div className="p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
                   <div className="flex items-start gap-4 min-w-0 flex-1">
