@@ -4,7 +4,6 @@ import {
   evaluateStudentRecoveryStatus,
   findParentActivityForRecovery,
   getChildAdaptations,
-  getOriginalTurmas,
   getSubmissionTotalGrade,
   isActivityAdapted,
   isActivityParticipation,
@@ -97,6 +96,7 @@ export interface OrientationReportModel {
     totalExpected: number;
     overallAdhesionRate: number | null;
     overallAverageGrade: number | null;
+    allMaxGradesAreTen: boolean;
     undatedActivitiesCount: number;
   };
   chronologicalActivities: OrientationChronologicalRow[];
@@ -110,6 +110,42 @@ export interface OrientationObservationsMetadata {
   supervisorName?: string;
   advisorName?: string;
   secretaryName?: string;
+}
+
+export function extractActiveTurmas(students: StudentUser[]): string[] {
+  return Array.from(
+    new Set(
+      (students || [])
+        .filter((s) => !s.isArchived)
+        .map((s) => (s.turma || '').trim())
+        .filter(Boolean)
+    )
+  ).sort((a, b) => a.localeCompare(b, 'pt-BR', { numeric: true }));
+}
+
+export function formatTurmaTitle(turmaName: string): string {
+  const clean = (turmaName || '').trim();
+  if (!clean) return 'Turma';
+  if (/^turma\b/i.test(clean)) return clean;
+  return `Turma ${clean}`;
+}
+
+export function formatDateStringBR(raw?: string | null): string {
+  if (!raw || typeof raw !== 'string') return '';
+  const clean = raw.trim();
+  if (!clean) return '';
+
+  const iso = clean.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) {
+    return `${iso[3]}/${iso[2]}/${iso[1]}`;
+  }
+
+  const br = clean.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (br) {
+    return `${br[1].padStart(2, '0')}/${br[2].padStart(2, '0')}/${br[3]}`;
+  }
+
+  return clean;
 }
 
 export function parseActivityDate(act: Activity): ParsedActivityDate {
@@ -183,7 +219,8 @@ function compareByDateThenOriginalIndex(
  */
 export function buildChronologicalActivityColumns(
   list: Activity[],
-  referenceAllActivities: Activity[]
+  referenceAllActivities: Activity[],
+  globalCodeMap?: Map<string, string>
 ): OrientationActivityColumn[] {
   const nonAdapted = list.filter((a) => !isActivityAdapted(a));
 
@@ -221,9 +258,10 @@ export function buildChronologicalActivityColumns(
 
   canonicalAvs.forEach((avItem, idx) => {
     const avNum = idx + 1;
+    const defaultCode = `AV${avNum}`;
     columns.push({
       id: avItem.act.id,
-      code: `AV${avNum}`,
+      code: globalCodeMap?.get(avItem.act.id) || defaultCode,
       title: avItem.act.title || `Avaliação ${avNum}`,
       type: avItem.act.type || 'Avaliação',
       date: avItem.parsedDate,
@@ -236,11 +274,11 @@ export function buildChronologicalActivityColumns(
 
     const childRecs = recByParent.get(avItem.act.id) || [];
     childRecs.forEach((recItem, rIdx) => {
-      const code = childRecs.length > 1 ? `RP${avNum}.${rIdx + 1}` : `RP${avNum}`;
+      const defaultRecCode = childRecs.length > 1 ? `RP${avNum}.${rIdx + 1}` : `RP${avNum}`;
       columns.push({
         id: recItem.act.id,
-        code,
-        title: recItem.act.title || `Recuperação ${code}`,
+        code: globalCodeMap?.get(recItem.act.id) || defaultRecCode,
+        title: recItem.act.title || `Recuperação ${defaultRecCode}`,
         type: recItem.act.type || 'Recuperação Paralela',
         date: recItem.parsedDate,
         maxGrade: Number(recItem.act.maxGrade || 10),
@@ -253,11 +291,11 @@ export function buildChronologicalActivityColumns(
   });
 
   orphanRecs.forEach((recItem, idx) => {
-    const code = `RP${canonicalAvs.length + idx + 1}`;
+    const defaultRecCode = `RP${canonicalAvs.length + idx + 1}`;
     columns.push({
       id: recItem.act.id,
-      code,
-      title: recItem.act.title || `Recuperação ${code}`,
+      code: globalCodeMap?.get(recItem.act.id) || defaultRecCode,
+      title: recItem.act.title || `Recuperação ${defaultRecCode}`,
       type: recItem.act.type || 'Recuperação Paralela',
       date: recItem.parsedDate,
       maxGrade: Number(recItem.act.maxGrade || 10),
@@ -269,10 +307,10 @@ export function buildChronologicalActivityColumns(
   });
 
   participations.forEach((partItem, idx) => {
-    const code = participations.length > 1 ? `PART${idx + 1}` : 'PART';
+    const defaultPartCode = participations.length > 1 ? `PART${idx + 1}` : 'PART';
     columns.push({
       id: partItem.act.id,
-      code,
+      code: globalCodeMap?.get(partItem.act.id) || defaultPartCode,
       title: partItem.act.title || 'Participação e Comportamento',
       type: partItem.act.type || 'Participação e Comportamento',
       date: partItem.parsedDate,
@@ -337,7 +375,10 @@ export function buildOrientationReportModel(params: {
     ? activities
     : activities.filter((a) => !a.isArchived);
 
-  const availableTurmas = getOriginalTurmas(scopedStudents);
+  const availableTurmas = Array.from(
+    new Set(scopedStudents.map((s) => (s.turma || '').trim()).filter(Boolean))
+  ).sort((a, b) => a.localeCompare(b, 'pt-BR', { numeric: true }));
+
   const turmasIncluded =
     selectedTurmas && selectedTurmas.length > 0 && !selectedTurmas.includes('all')
       ? availableTurmas.filter((t) => selectedTurmas.includes(t))
@@ -355,6 +396,8 @@ export function buildOrientationReportModel(params: {
   );
 
   const globalColumns = buildChronologicalActivityColumns(activitiesInScope, scopedActivities);
+  const globalCodeMap = new Map<string, string>();
+  globalColumns.forEach((col) => globalCodeMap.set(col.id, col.code));
 
   // 1. Quadro consolidado cronológico de atividades + adesão real
   const chronologicalActivities: OrientationChronologicalRow[] = globalColumns.map((col) => {
@@ -396,9 +439,9 @@ export function buildOrientationReportModel(params: {
       canStudentAccessActivity(col.activity.turma, t)
     );
     const turmasLabel =
-      matchingTurmas.length === turmasIncluded.length && turmasIncluded.length > 1
-        ? `Todas (${matchingTurmas.length})`
-        : matchingTurmas.join(', ') || col.activity.turma || '—';
+      matchingTurmas.length > 0
+        ? matchingTurmas.join(', ')
+        : col.activity.turma || '—';
 
     return {
       id: col.id,
@@ -416,7 +459,7 @@ export function buildOrientationReportModel(params: {
     };
   });
 
-  // 2. Pauta nominal por turma com todas as notas dos alunos
+  // 2. Pauta nominal por turma com todas as notas dos alunos (usando os MESMOS códigos da Seção 1)
   let globalDelivered = 0;
   let globalExpected = 0;
   const globalStudentAverages: number[] = [];
@@ -429,7 +472,11 @@ export function buildOrientationReportModel(params: {
     const turmaScopedActs = scopedActivities.filter((act) =>
       canStudentAccessActivity(act.turma, turmaName)
     );
-    const turmaColumns = buildChronologicalActivityColumns(turmaScopedActs, scopedActivities);
+    const turmaColumns = buildChronologicalActivityColumns(
+      turmaScopedActs,
+      scopedActivities,
+      globalCodeMap
+    );
 
     let turmaDelivered = 0;
     let turmaExpected = 0;
@@ -488,7 +535,18 @@ export function buildOrientationReportModel(params: {
               isDispensed: false,
             };
           }
-          if (recEval.state === 'required_pending' || recEval.state === 'required_returned') {
+          if (recEval.state === 'required_returned') {
+            return {
+              activityId: col.id,
+              code: col.code,
+              display: 'Dev.',
+              numericGrade: null,
+              isAdapted: false,
+              isPending: true,
+              isDispensed: false,
+            };
+          }
+          if (recEval.state === 'required_pending') {
             return {
               activityId: col.id,
               code: col.code,
@@ -544,6 +602,17 @@ export function buildOrientationReportModel(params: {
             numericGrade: null,
             isAdapted,
             isPending: false,
+            isDispensed: false,
+          };
+        }
+        if (sub && sub.status === 'returned') {
+          return {
+            activityId: col.id,
+            code: col.code,
+            display: isAdapted ? 'Dev.*' : 'Dev.',
+            numericGrade: null,
+            isAdapted,
+            isPending: true,
             isDispensed: false,
           };
         }
@@ -645,6 +714,8 @@ export function buildOrientationReportModel(params: {
   const totalRecoveries = globalColumns.filter((c) => c.isRecovery).length;
   const totalParticipations = globalColumns.filter((c) => c.isParticipation).length;
   const undatedActivitiesCount = globalColumns.filter((c) => c.date.timestamp === null).length;
+  const allMaxGradesAreTen =
+    globalColumns.length > 0 && globalColumns.every((c) => Math.abs(c.maxGrade - 10) < 0.001);
 
   return {
     generatedAtIso: now.toISOString(),
@@ -677,6 +748,7 @@ export function buildOrientationReportModel(params: {
               ).toFixed(1)
             )
           : null,
+      allMaxGradesAreTen,
       undatedActivitiesCount,
     },
     chronologicalActivities,
@@ -698,7 +770,7 @@ export function buildDefaultOrientationObservations(
     .map((t) => {
       const rate = t.adhesionRate !== null ? `${t.adhesionRate}%` : 'sem previsão';
       const avg = t.averageGrade !== null ? ` | média ${t.averageGrade.toFixed(1)}` : '';
-      return `Turma ${t.turmaName}: ${rate} de adesão (${t.studentsCount} alunos${avg})`;
+      return `${formatTurmaTitle(t.turmaName)}: ${rate} de adesão (${t.studentsCount} alunos${avg})`;
     })
     .join('; ');
 

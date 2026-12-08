@@ -14,10 +14,12 @@ import {
   Building2,
 } from 'lucide-react';
 import { Activity, StudentUser, TeacherUser } from '@/lib/types';
-import { getOriginalTurmas } from '@/lib/studentUtils';
 import {
   buildDefaultOrientationObservations,
   buildOrientationReportModel,
+  extractActiveTurmas,
+  formatDateStringBR,
+  formatTurmaTitle,
 } from '@/lib/orientationReportData';
 import {
   generateOrientationReportPdfDocument,
@@ -44,17 +46,17 @@ export const OrientationGeneralReportModal: React.FC<OrientationGeneralReportMod
 }) => {
   const activeStudents = useMemo(() => students.filter((s) => !s.isArchived), [students]);
   const activeActivities = useMemo(() => activities.filter((a) => !a.isArchived), [activities]);
-  const allTurmas = useMemo(() => getOriginalTurmas(activeStudents), [activeStudents]);
+  const allTurmas = useMemo(() => extractActiveTurmas(activeStudents), [activeStudents]);
 
   const defaultContractRange = useMemo(() => {
     if (teacher?.contractStartDate && teacher?.contractEndDate) {
-      return `${teacher.contractStartDate} a ${teacher.contractEndDate}`;
+      return `${formatDateStringBR(teacher.contractStartDate)} a ${formatDateStringBR(teacher.contractEndDate)}`;
     }
     return '';
   }, [teacher?.contractStartDate, teacher?.contractEndDate]);
 
   const [institutionHeader, setInstitutionHeader] = useState(
-    'Estado de Santa Catarina - Secretaria de Estado da Educacao'
+    'Estado de Santa Catarina - Secretaria de Estado da Educação'
   );
   const [schoolName, setSchoolName] = useState(teacher?.school || '');
   const [periodLabel, setPeriodLabel] = useState(`3º Trimestre / ${new Date().getFullYear()}`);
@@ -233,7 +235,9 @@ export const OrientationGeneralReportModal: React.FC<OrientationGeneralReportMod
               <span className="text-[10px] font-bold uppercase text-muted block">Média Geral</span>
               <span className="text-base font-black text-foreground">
                 {reportModel.summary.overallAverageGrade !== null
-                  ? `${reportModel.summary.overallAverageGrade.toFixed(1)} / 10`
+                  ? `${reportModel.summary.overallAverageGrade.toFixed(1)}${
+                      reportModel.summary.allMaxGradesAreTen ? ' / 10' : ''
+                    }`
                   : '—'}
               </span>
             </div>
@@ -323,10 +327,10 @@ export const OrientationGeneralReportModal: React.FC<OrientationGeneralReportMod
 
             {/* Filtro de Turmas */}
             {allTurmas.length > 0 && (
-              <div className="pt-1">
-                <label className="block text-[11px] font-bold text-muted mb-1.5 flex items-center gap-1.5">
+              <div className="pt-1 space-y-2">
+                <label className="block text-[11px] font-bold text-muted flex items-center gap-1.5">
                   <Users className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Turmas incluídas no documento</span>
+                  <span>Turmas incluídas no documento ({reportModel.turmasIncluded.length} de {allTurmas.length})</span>
                 </label>
                 <div className="flex flex-wrap gap-1.5">
                   <button
@@ -353,11 +357,17 @@ export const OrientationGeneralReportModal: React.FC<OrientationGeneralReportMod
                             : 'bg-surface text-muted border-border hover:text-foreground'
                         }`}
                       >
-                        Turma {t}
+                        {formatTurmaTitle(t)}
                       </button>
                     );
                   })}
                 </div>
+                <p className="text-[10px] text-muted">
+                  Lista que sairá integralmente no cabeçalho do PDF:{' '}
+                  <strong className="text-foreground">
+                    {reportModel.turmasIncluded.join(', ')}
+                  </strong>
+                </p>
               </div>
             )}
           </div>
