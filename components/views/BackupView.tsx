@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { Activity, StudentUser, TeacherUser, ArchivedVinculo } from '@/lib/types';
 import { scrollToTop } from '@/lib/utils';
+import { OrientationGeneralReportModal } from '@/components/modals/OrientationGeneralReportModal';
 
 interface BackupViewProps {
   students?: StudentUser[];
@@ -61,6 +62,7 @@ export const BackupView: React.FC<BackupViewProps> = ({
 
   // Estados do Modal de Arquivamento
   const [isArchiveModalOpen, setIsArchiveModalOpen] = useState(false);
+  const [isOrientationReportOpen, setIsOrientationReportOpen] = useState(false);
   const [archiveSchool, setArchiveSchool] = useState(teacher?.school || 'Escola Estadual');
   const [archiveReason, setArchiveReason] = useState('Troca de vínculo');
   const [confirmWord, setConfirmWord] = useState('');
@@ -624,6 +626,26 @@ export const BackupView: React.FC<BackupViewProps> = ({
             </div>
           </div>
 
+          {/* REGISTRO GERAL PARA ORIENTAÇÃO (ANTES DE ARQUIVAR O VÍNCULO) */}
+          <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <p className="text-xs font-black text-emerald-300 uppercase tracking-wider">
+                Passo Recomendado antes de Arquivar o Vínculo
+              </p>
+              <p className="text-xs text-muted leading-relaxed">
+                Emita o <strong>Registro Geral de Atividades e Notas</strong> em PDF leve para a Orientação Educacional (com sequência de datas, RPs, taxas de adesão, agradecimentos e abertura direta para assinatura no <strong>GOV.BR</strong>).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsOrientationReportOpen(true)}
+              disabled={activeStudentsCount === 0}
+              className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs whitespace-nowrap transition-all cursor-pointer shadow-md shadow-emerald-500/20 disabled:opacity-40"
+            >
+              Emitir Registro Geral (PDF + GOV.BR)
+            </button>
+          </div>
+
           {/* BOTÃO DISPARADOR DE ARQUIVAMENTO */}
           <div className="pt-4 border-t border-border flex flex-col sm:flex-row gap-4 items-center justify-between">
             <p className="text-xs text-text-muted leading-relaxed">
@@ -918,6 +940,14 @@ export const BackupView: React.FC<BackupViewProps> = ({
           )}
         </section>
       </div>
+
+      <OrientationGeneralReportModal
+        isOpen={isOrientationReportOpen}
+        onClose={() => setIsOrientationReportOpen(false)}
+        activities={activeActivities}
+        students={activeStudents}
+        teacher={teacher}
+      />
 
       <BackupViewModals {...{ activeStudentsCount, activeActivitiesCount, nextVinculoCodePreview, formatDateTime, formatDateOnly, studentArchivedSubmissions, handleCloseArchiveModal, handleConfirmArchive, handleCloseRestoreModal, handleConfirmRestore, isArchiveModalOpen, archiveSchool, setArchiveSchool, archiveReason, setArchiveReason, confirmWord, setConfirmWord, isSubmittingArchive, vinculoToRestore, isSubmittingRestore, viewingArchivedStudent, setViewingArchivedStudent, viewingArchivedActivity, setViewingArchivedActivity }} />
     </div>

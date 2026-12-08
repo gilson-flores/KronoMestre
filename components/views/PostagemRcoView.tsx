@@ -9,6 +9,7 @@ import { formatAvatarUrl } from '@/lib/utils';
 import { initialTeacher } from '@/lib/initialData';
 import { getScopedLocalStorageItem, setScopedLocalStorageItem } from '@/lib/cacheUtils';
 import { RcoPdfReportModal } from '@/components/modals/RcoPdfReportModal';
+import { OrientationGeneralReportModal } from '@/components/modals/OrientationGeneralReportModal';
 import { RcoEmissionsHistory } from '@/components/RcoEmissionsHistory';
 import { TurmaFilterDropdown } from '@/components/TurmaFilterDropdown';
 
@@ -36,6 +37,7 @@ export const PostagemRcoView: React.FC<PostagemRcoViewProps> = ({
   const [rcoLaunchFilter, setRcoLaunchFilter] = useState<'all' | 'pending_rco' | 'posted_rco'>('all');
   const [copiedNotification, setCopiedNotification] = useState<boolean>(false);
   const [isPdfModalOpen, setIsPdfModalOpen] = useState<boolean>(false);
+  const [isOrientationReportOpen, setIsOrientationReportOpen] = useState<boolean>(false);
 
   // Mapa local persistente por vínculo/professor para controle individual de lançamento RCO
   const [localPostedMap, setLocalPostedMap] = useState<Record<string, string[]>>({});
@@ -457,6 +459,15 @@ export const PostagemRcoView: React.FC<PostagemRcoViewProps> = ({
           </button>
 
           <button
+            onClick={() => setIsOrientationReportOpen(true)}
+            className="py-2.5 px-4 bg-[#171f33] hover:bg-emerald-500/15 text-emerald-300 font-black rounded-2xl border border-emerald-500/35 transition-all text-xs flex items-center gap-2 cursor-pointer shadow-sm active:scale-95"
+            title="Emitir Registro Geral consolidado em PDF vetorial leve para Orientação + Assinatura GOV.BR"
+          >
+            <FileText className="w-4 h-4 text-emerald-400" />
+            <span>Registro Orientação (PDF + GOV.BR)</span>
+          </button>
+
+          <button
             onClick={handleCopyGradesForRco}
             disabled={filteredList.length === 0}
             className="py-2.5 px-4 bg-[#171f33] hover:bg-surface-hover text-primary font-bold rounded-2xl border border-primary/30 transition-all text-xs flex items-center gap-2 cursor-pointer shadow-sm active:scale-95 disabled:opacity-40"
@@ -848,6 +859,14 @@ export const PostagemRcoView: React.FC<PostagemRcoViewProps> = ({
       </div>
 
       <RcoEmissionsHistory teacher={teacher} />
+
+      <OrientationGeneralReportModal
+        isOpen={isOrientationReportOpen}
+        onClose={() => setIsOrientationReportOpen(false)}
+        activities={activities}
+        students={students}
+        teacher={teacher}
+      />
 
       <RcoPdfReportModal
         isOpen={isPdfModalOpen}
